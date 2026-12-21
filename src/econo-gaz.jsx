@@ -4,7 +4,8 @@ import "leaflet.markercluster";
 import "leaflet/dist/leaflet.css";
 import "leaflet.markercluster/dist/MarkerCluster.css";
 import "leaflet.markercluster/dist/MarkerCluster.Default.css";
-import { DETOURS, villesDepuisStations, chercherVilles, itineraireOSRM, itineraireEstime, corridor, meilleurChoix, coutPlein, longueurTrace, pointAuKm, portee, cleVille, meilleurPresDeMoi } from "./trajet.js";
+import { DETOURS, villesDepuisStations, chercherVilles, itineraireOSRM, itineraireEstime, corridor, meilleurChoix, coutPlein, longueurTrace, pointAuKm, portee, cleVille, meilleurPresDeMoi,
+  rangeOf, niveauPrix, estLeMoinsCher, comparerPlein, MIN_COMPARAISON } from "./trajet.js";
 
 const CARBURANTS = [
   { key: "regulier", label: "Ordinaire", color: "var(--accent)" },
@@ -13,7 +14,7 @@ const CARBURANTS = [
 ];
 const RAYONS = [5, 10, 25, 50, 100];
 const APP_NAME = "Écono Gaz";
-const APP_VERSION = "13.1";
+const APP_VERSION = "13.2";
 const CONTACT_EMAIL = "econogaz.app@gmail.com";
 const SOURCE_NOM = "Régie essence Québec, Régie de l'énergie"; // mention exigée par la Régie (courriel du 2026-10-06)
 // config.json (modifiable sur GitHub sans reconstruire l'app) : lien de don, compteur de visites
@@ -145,7 +146,6 @@ const PONTS = [
   { nom:"pont de Valleyfield",        lat:45.280, lng:-74.153 },
 ];
 const FACTEUR_ROUTE = 1.25; // la route est en moyenne ~25 % plus longue que la ligne droite
-const MIN_COMPARAISON = 8;  // en dessous, pas assez de stations pour colorer « bas / élevé »
 
 // Rive de l'utilisateur = rive majoritaire parmi les 5 stations les plus proches
 function riveUtilisateur(stations, lat, lng) {
@@ -241,26 +241,8 @@ function navLabel(app) { return NAV_APPS.find(a=>a.key===app)?.label ?? "Google 
 // Couleur selon la position réelle dans la distribution :
 // 20 % des stations les moins chères → vert, 20 % les plus chères → rouge.
 // Basé sur les percentiles, donc insensible à une station aberrante.
-function quantile(sorted, q) {
-  if (!sorted.length) return null;
-  const pos=(sorted.length-1)*q, lo=Math.floor(pos), hi=Math.ceil(pos);
-  return sorted[lo]+(sorted[hi]-sorted[lo])*(pos-lo);
-}
-function rangeOf(vals) {
-  const s = vals.filter(v=>v!=null).sort((a,b)=>a-b);
-  return {
-    min: s.length?s[0]:null, max: s.length?s[s.length-1]:null,
-    p20: quantile(s,0.2), p80: quantile(s,0.8),
-    avg: s.length?s.reduce((a,b)=>a+b,0)/s.length:null, n: s.length,
-  };
-}
-function priceTier(p, r) {
-  if (p==null||!r||r.min==null||r.min===r.max||r.n<MIN_COMPARAISON) return null;
-  if (p<=r.p20) return "low";
-  if (p>=r.p80) return "high";
-  return "mid";
-}
-function priceColor(p, r) { return TIER_COLOR[priceTier(p,r)] ?? NONE_COLOR; }
+// Niveaux de prix et comparaisons : règles communes dans trajet.js (rangeOf, niveauPrix, estLeMoinsCher, comparerPlein)
+function priceColor(p, r) { return TIER_COLOR[niveauPrix(p,r)] ?? NONE_COLOR; }
 function fmtArgent(v) { return Math.abs(v).toLocaleString("fr-CA",{style:"currency",currency:"CAD"}); }
 function fmtMaj(ts) {
   const d = new Date(ts);
@@ -544,7 +526,7 @@ function urlTrajetAvecArret(dep, arr, s) {
   return "https://www.google.com/maps/dir/?api=1&travelmode=driving"+(o?"&origin="+o:"")+"&destination="+lieu(arr)+"&waypoints="+s.lat+","+s.lng;
 }
 
-function StationSheet({ station, carb, gps, priceRange, onClose, onVoirCarte, fav, onToggleFav, navApp, onNavApp, plein, conso, trajetNav, onLocaliser }) {
+function StationSheet({ station, carb, gps, priceRange, proche, nomZone, onClose, onVoirCarte, fav, onToggleFav, navApp, onNavApp, plein, conso, trajetNav, onLocaliser }) {
   const [locEtat, setLocEtat] = useState(null); // null | "encours" | "erreur"
   const cInfo   = CARBURANTS.find(c=>c.key===carb);
   const startY  = useRef(null);
@@ -568,15 +550,20 @@ function StationSheet({ station, carb, gps, priceRange, onClose, onVoirCarte, fa
   const activeP  = station[carb];
   const zone     = priceRange?.[carb];
   const aColor   = priceColor(activeP, zone);
-  // Économie sur un plein vs moyenne de la zone (prix en ¢/L)
-  const eco      = activeP!=null&&zone?.avg!=null ? (zone.avg-activeP)*plein/100 : null;
+  // Ce que ce plein fait gagner ou perdre : même règle que le « meilleur choix » (voir comparerPlein)
+  const comp     = comparerPlein({ station, carb, plein, conso, range:zone, proche });
+  const niveau   = niveauPrix(activeP, zone);
   // Coût en essence de l'aller-retour jusqu'à la station (selon la consommation du véhicule)
   const coutTrajet = activeP!=null&&gps&&station.dist!=null ? station.dist*2*conso/100*activeP/100 : null; // dist = estimation route
   const prix     = CARBURANTS.map(c=>({...c, val:station[c.key]}));
   const mailUrl  = "mailto:"+REPORT_EMAIL+"?subject="+encodeURIComponent("Signalement prix - "+(station.banniere||"")+" - "+station.adresse)
     +"&body="+encodeURIComponent("Station : "+(station.banniere||"")+"\nAdresse : "+station.adresse+"\nPrix affiché dans l'app : "+CARBURANTS.map(c=>c.label+" "+(fmt(station[c.key])??"n/d")).join(", ")+"\nPrix constaté à la pompe : ");
 
-  const ecart = activeP!=null&&zone?.avg!=null&&(zone.n??0)>=MIN_COMPARAISON ? activeP-zone.avg : null;   // ¢/L par rapport à la moyenne
+  const NIVEAUX = { low:"Parmi les moins chers", mid:"Prix courant", high:"Parmi les plus chers" };
+  const texteNiveau = activeP==null ? null
+    : niveau ? NIVEAUX[niveau]+(nomZone ? " "+nomZone : "")
+    : zone && zone.n>=2 && zone.min===zone.max ? "Même prix que les autres stations"+(nomZone ? " "+nomZone : "")
+    : null;
   const lien = { background:"none", border:"none", padding:"8px 0", color:"var(--t2)", fontSize:13, fontWeight:600, cursor:"pointer", fontFamily:"inherit", textDecoration:"underline" };
 
   return (
@@ -615,26 +602,27 @@ function StationSheet({ station, carb, gps, priceRange, onClose, onVoirCarte, fa
             <span style={{fontSize:13,color:"var(--t3)",lineHeight:1.3}}>{cInfo.label},<br/>le litre</span>
           </div>
         ) : <div style={{marginTop:18,fontSize:15,color:"var(--t3)"}}>{cInfo.label} : non offert à cette station.</div>}
-        {ecart!=null && Math.abs(ecart)>=0.05 && (
-          <div style={{display:"inline-block",marginTop:10,padding:"5px 10px",borderRadius:8,fontSize:13,fontWeight:700,background:"rgba(var(--ov),0.06)",color:aColor}}>
-            {dec(Math.abs(ecart))}{NBSP}¢ {ecart<0?"sous":"au-dessus de"} la moyenne{station.kmTrajet!=null?" du trajet":" du secteur"}
-          </div>
+        {texteNiveau && (
+          <div style={{display:"inline-block",marginTop:10,padding:"5px 10px",borderRadius:8,fontSize:13,fontWeight:700,background:"rgba(var(--ov),0.06)",color:niveau?aColor:"var(--t2)"}}>{texteNiveau}</div>
         )}
 
-        {(eco!=null || coutTrajet!=null) && (
-          <div style={{marginTop:14,padding:"12px 14px",borderRadius:14,background:"rgba(var(--ov),0.04)",border:"1px solid rgba(var(--ov),0.08)",display:"grid",gridTemplateColumns:"repeat(2, minmax(0, 1fr))",gap:12}}>
-            {eco!=null && (
-              <div>
-                <div style={{fontSize:12,color:"var(--t3)"}}>Ton plein de {plein}{NBSP}L vs la moyenne</div>
-                <div style={{fontSize:17,fontWeight:700,marginTop:2,color:eco>0.05?TIER_COLOR.low:eco<-0.05?TIER_COLOR.high:"var(--t1)"}}>{Math.abs(eco)<0.05 ? "≈ pareil" : (eco>0?"−":"+")+NBSP+fmtArgent(eco)}</div>
-              </div>
+        {comp && (
+          <div style={{marginTop:14,padding:"12px 14px",borderRadius:14,background:"rgba(var(--ov),0.04)",border:"1px solid rgba(var(--ov),0.08)"}}>
+            {comp.estLaPlusProche ? (
+              <div style={{fontSize:14,fontWeight:600}}>C'est la station la plus proche de toi.</div>
+            ) : (
+              <>
+                <div style={{fontSize:12,color:"var(--t3)",lineHeight:1.4}}>
+                  {comp.ref==="proche" ? <>Ton plein de {plein}{NBSP}L par rapport à la plus proche ({proche.banniere}, {fmt(proche[carb])}), essence de l'aller-retour comprise</>
+                   : comp.ref==="trajet" ? <>Ton plein de {plein}{NBSP}L par rapport au prix moyen du trajet, détour compris</>
+                   : <>Ton plein de {plein}{NBSP}L par rapport au prix moyen{nomZone ? " "+nomZone : ""}</>}
+                </div>
+                <div style={{fontSize:18,fontWeight:700,marginTop:4,color:comp.montant>=0.25?TIER_COLOR.low:comp.montant<=-0.25?TIER_COLOR.high:"var(--t1)"}}>
+                  {Math.abs(comp.montant)<0.25 ? "≈ pareil" : "≈"+NBSP+fmtArgent(comp.montant)+(comp.montant>0?" de moins":" de plus")}
+                </div>
+              </>
             )}
-            {coutTrajet!=null && (
-              <div>
-                <div style={{fontSize:12,color:"var(--t3)"}}>Essence de l'aller-retour</div>
-                <div style={{fontSize:17,fontWeight:700,marginTop:2}}>≈{NBSP}{fmtArgent(coutTrajet)}</div>
-              </div>
-            )}
+            {coutTrajet!=null && <div style={{fontSize:12,color:"var(--t3)",marginTop:6}}>Aller-retour jusqu'ici : ≈{NBSP}{fmtArgent(coutTrajet)} d'essence</div>}
           </div>
         )}
 
@@ -706,7 +694,7 @@ function cadreStations(stations, extra) {
 
 // cle : change quand la zone affichée change (région, rayon) → la carte se recadre. ajuster : cadrer sur les stations reçues.
 // toutes (facultatif) : toutes les stations du Québec. La carte affiche alors celles de la partie visible, mises à jour
-// quand on se déplace ; les couleurs comparent les stations visibles entre elles. Sans « toutes » : seulement « stations ».
+// quand on se déplace. Couleurs : comparées à ta zone (priceRange), comme dans la liste et la fiche.
 function CarteView({ stations, toutes, carb, gps, priceRange, onSelectStation, focusStation, onFocusDone, route, cle, ajuster, compact }) {
   const mapRef      = useRef(null);
   const leafletRef  = useRef(null);
@@ -769,20 +757,18 @@ function CarteView({ stations, toutes, carb, gps, priceRange, onSelectStation, f
     return () => { clearTimeout(attente); map.remove(); leafletRef.current = null; };
   }, []);
 
-  // Stations à afficher et comparaison des couleurs.
-  // Avec « toutes » : stations dans la partie visible (+ une marge, pour ne pas voir le bord se remplir), plus celles reçues
-  // (zone, station épinglée). Couleurs : stations visibles comparées entre elles ; s'il y en a trop peu, la zone.
-  const { affichees, rangeVu } = useMemo(()=>{
-    if (!toutes || !cadreVu) return { affichees: stations, rangeVu: priceRange?.[carb] };
+  // Stations à afficher. Avec « toutes » : stations dans la partie visible (+ une marge, pour ne pas voir le bord se remplir),
+  // plus celles reçues (zone, station épinglée).
+  const rangeVu = priceRange?.[carb];
+  const affichees = useMemo(()=>{
+    if (!toutes || !cadreVu) return stations;
     const large = cadreVu.pad(0.5);
     const ids = new Set();
     const liste = [];
     for (const s of stations) { ids.add(s.id); liste.push(s); }
     for (const s of toutes) if (s.lat && s.lng && !ids.has(s.id) && large.contains([s.lat, s.lng])) liste.push(s);
-    const visibles = liste.filter(s=>s.lat && s.lng && cadreVu.contains([s.lat, s.lng])).map(s=>s[carb]);
-    const r = rangeOf(visibles);
-    return { affichees: liste, rangeVu: r.n>=MIN_COMPARAISON ? r : priceRange?.[carb] };
-  }, [toutes, cadreVu, stations, carb, priceRange]);
+    return liste;
+  }, [toutes, cadreVu, stations]);
   const rangeVuRef = useRef(rangeVu);
   rangeVuRef.current = rangeVu;
 
@@ -807,7 +793,7 @@ function CarteView({ stations, toutes, carb, gps, priceRange, onSelectStation, f
     if (gpsRef.current) { map.removeLayer(gpsRef.current); gpsRef.current = null; }
     if (!gps) return;
     gpsRef.current = L.circleMarker([gps.lat, gps.lng], {
-      radius: 8, fillColor: "#16a34a", color: "#fff", weight: 2, opacity: 1, fillOpacity: 1,
+      radius: 8, fillColor: "#2563eb", color: "#fff", weight: 2, opacity: 1, fillOpacity: 1,
     }).addTo(map).bindPopup("Tu es ici");
   }, [gps?.lat, gps?.lng]);
 
@@ -1032,7 +1018,7 @@ function TrajetVue({ villes, trajet, setTrajet, resultat, calcul, onCalculer, ca
   },[resultat, best, comptees, carb]);
   const moinsCher = comptees.length ? [...comptees].sort((a,b)=>a[carb]-b[carb])[0] : null;
   // Économie du meilleur choix par rapport au prix moyen du trajet, détour compris
-  const eco = best && range?.avg!=null ? range.avg/100*reglages.plein - coutPlein(best, carb, reglages.plein, reglages.conso) : null;
+  const eco = best ? comparerPlein({ station:best, carb, plein:reglages.plein, conso:reglages.conso, range })?.montant ?? null : null;
   const depPosition = resultat?.dep?.type==="position";
   const info = s => {
     const p = portee(s, aut);
@@ -1126,7 +1112,7 @@ function TrajetVue({ villes, trajet, setTrajet, resultat, calcul, onCalculer, ca
           )}
           {aut && (()=>{
             const ok = aut>=resultat.km, aucune = nbAtteignables===0;
-            const couleur = ok ? ["rgba(34,197,94,0.08)","rgba(34,197,94,0.3)","var(--low)"] : aucune ? ["rgba(248,113,113,0.1)","rgba(248,113,113,0.35)","var(--err-t)"] : ["rgba(245,158,11,0.1)","rgba(245,158,11,0.35)","var(--warn-t)"];
+            const couleur = ok ? ["rgba(var(--ov),0.05)","rgba(var(--ov),0.15)","var(--low)"] : aucune ? ["rgba(248,113,113,0.1)","rgba(248,113,113,0.35)","var(--err-t)"] : ["rgba(245,158,11,0.1)","rgba(245,158,11,0.35)","var(--warn-t)"];
             return (
               <div role="status" style={{marginTop:8,padding:"8px 12px",borderRadius:10,background:couleur[0],border:"1px solid "+couleur[1],fontSize:12,color:couleur[2],lineHeight:1.5}}>
                 {ok ? <>Avec ≈ {aut}{NBSP}km d'autonomie, tu peux faire tout le trajet ({Math.round(resultat.km)}{NBSP}km) sans t'arrêter.</>
@@ -1146,9 +1132,9 @@ function TrajetVue({ villes, trajet, setTrajet, resultat, calcul, onCalculer, ca
             <div style={{marginTop:12}}>
               <StationCard s={best} carb={carb} range={range} best bestLabel="Meilleur choix sur ton trajet" trajetInfo={info(best)}
                 fav={favs.has(best.id)} onToggleFav={toggleFav} onSelect={onSelect} navApp={navApp}
-                extra={eco!=null && Math.abs(eco)>=0.05 && (
+                extra={eco!=null && Math.abs(eco)>=0.25 && (
                   <div style={{fontSize:12,fontWeight:600,marginTop:6,color:eco>0?TIER_COLOR.low:"var(--t3)"}}>
-                    {eco>0 ? "Tu économises ≈ "+fmtArgent(eco)+" sur ton plein de "+reglages.plein+" L, même en comptant le détour."
+                    {eco>0 ? "≈ "+fmtArgent(eco)+" de moins sur ton plein de "+reglages.plein+" L qu'au prix moyen du trajet, détour compris."
                            : "Prix proche de la moyenne du trajet."}
                   </div>
                 )} />
@@ -1528,6 +1514,8 @@ export default function App() {
   const favStations = useMemo(()=>stationsWithDist.filter(s=>favs.has(s.id))
     .sort((a,b)=>(a[carb]??9999)-(b[carb]??9999)),[stationsWithDist,favs,carb]);
 
+  // Favoris : « le moins cher de tes favoris » seulement s'il se démarque (pas de comparaison minimale ici : ce sont tes stations)
+  const rangeFavs = useMemo(()=>{ const r = rangeOf(favStations.filter(compte).map(s=>s[carb])); return r.n>=2 ? r : null; },[favStations, compte, carb]);
   const favsAbsents = useMemo(()=>{ if (!stations.length) return []; const ids=new Set(stations.map(s=>s.id)); return [...favs].filter(id=>!ids.has(id)); },[stations,favs]);
 
   // Carte = zone courante, plus la station à centrer si elle est hors de la zone (ex. un favori dans une autre région)
@@ -1702,7 +1690,7 @@ export default function App() {
               Aucune station favorite pour l'instant.<br/>Touche ♡ sur une station pour la retrouver ici.
             </div>
           ) : favStations.map((s,i)=>(
-            <StationCard key={s.id} s={s} carb={carb} range={rangeQuebec[carb]} best={favStations.length>1&&s.id===favStations.find(f=>f[carb]!=null&&compte(f))?.id} bestLabel="Le moins cher de tes favoris"
+            <StationCard key={s.id} s={s} carb={carb} range={rangeQuebec[carb]} best={compte(s)&&estLeMoinsCher(s[carb], rangeFavs)} bestLabel="Le moins cher de tes favoris"
               showDist={!!gps} fav onSelect={setSelected} />
           ))}
         </div>
@@ -1729,12 +1717,13 @@ export default function App() {
                   <div style={{fontSize:13,color:"var(--accent)",fontWeight:600,marginTop:2}}>≈{NBSP}{fmtDist(b.dist)}{b.pont?" (par le "+b.pont+")":""}</div>
                 </div>
                 <div style={{textAlign:"right",flexShrink:0}}>
-                  <div style={{fontFamily:POLICE_MONO,fontSize:32,fontWeight:700,letterSpacing:-1,color:"var(--low)",lineHeight:1}}>{fmt(b[carb])}</div>
+                  <div style={{fontFamily:POLICE_MONO,fontSize:32,fontWeight:700,letterSpacing:-1,color:priceColor(b[carb], priceRange?.[carb]),lineHeight:1}}>{fmt(b[carb])}</div>
                   <div style={{fontSize:12,color:"var(--t3)",marginTop:4}}>{cInfo.label}, le litre</div>
                 </div>
               </button>
               <div style={{marginTop:12,padding:"10px 12px",borderRadius:12,background:"rgba(var(--ov),0.05)",fontSize:13,lineHeight:1.45,color:"var(--t2)"}}>
-                {meilleur.estLaPlusProche ? <>C'est aussi la station la plus proche. Aucun détour à faire.</>
+                {priceRange?.[carb]?.min===priceRange?.[carb]?.max ? <>Même prix partout autour de toi : la plus proche est le meilleur choix.</>
+                 : meilleur.estLaPlusProche ? <>C'est aussi la station la plus proche. Aucun détour à faire.</>
                  : meilleur.economie>=0.25 ? <>Ça vaut le détour : <b style={{color:"var(--low)"}}>≈{NBSP}{fmtArgent(meilleur.economie)} de moins</b> sur ton plein de {reglages.plein}{NBSP}L qu'à la plus proche ({pr.banniere}, {fmt(pr[carb])}), essence de l'aller-retour comprise.</>
                  : <>Presque pareil que la plus proche ({pr.banniere}, {fmt(pr[carb])}, à {fmtDist(pr.dist)}) : choisis selon ton chemin.</>}
               </div>
@@ -1773,7 +1762,7 @@ export default function App() {
           )}
           {filtered.length===0 && <div style={{textAlign:"center",padding:"40px 20px",color:"var(--t3)",fontSize:14}}>{modeGps?"Aucune station dans un rayon de "+rayon+" km":"Aucune station trouvée"}</div>}
           {paged.map(s=>(
-            <StationCard key={s.id} s={s} carb={carb} range={priceRange?.[carb]} best={!meilleur&&s[carb]!=null&&compte(s)&&s[carb]===priceRange?.[carb]?.min} bestLabel={etiquetteZone}
+            <StationCard key={s.id} s={s} carb={carb} range={priceRange?.[carb]} best={!meilleur&&compte(s)&&estLeMoinsCher(s[carb], priceRange?.[carb])} bestLabel={etiquetteZone}
               showDist={!!gps} fav={favs.has(s.id)} onSelect={setSelected} />
           ))}
           {filtered.length>paged.length && (
@@ -1793,7 +1782,9 @@ export default function App() {
         onChoisirLieu={()=>{ setAccueil(false); setVue("liste"); setTimeout(()=>{ lieuRef.current?.focus(); lieuRef.current?.showPicker?.(); }, 50); }} />}
 
       {selected && <StationSheet station={vue==="trajet" ? selected : (stationsWithDist.find(x=>x.id===selected.id) ?? selected)} carb={carb} gps={vue==="trajet"?null:gps} onLocaliser={positionTrajet}
-        priceRange={vue==="trajet"?rangeTrajet:favs.has(selected.id)&&vue==="favoris"?rangeQuebec:priceRange} onClose={()=>setSelected(null)}
+        priceRange={vue==="trajet"?rangeTrajet:vue==="favoris"?rangeQuebec:priceRange} onClose={()=>setSelected(null)}
+        proche={vue==="liste"||vue==="carte" ? meilleur?.proche : null}
+        nomZone={vue==="trajet" ? "sur ton trajet" : vue==="favoris" || (!modeGps && region==="Toutes") ? "au Québec" : modeGps ? "à "+rayon+NBSP+"km de toi" : "dans la région"}
         onVoirCarte={s=>{ if (vue==="trajet") setCarteFocus(s); else voirSurCarte(s); }}
         fav={favs.has(selected.id)} onToggleFav={toggleFav} navApp={navApp} onNavApp={setNavApp} plein={reglages.plein} conso={reglages.conso}
         trajetNav={vue==="trajet"&&resultat ? { dep:resultat.dep, arr:resultat.arr } : null} />}

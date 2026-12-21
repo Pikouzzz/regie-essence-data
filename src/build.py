@@ -41,13 +41,13 @@ html = f"""<!doctype html>
 <link rel="manifest" href="manifest.webmanifest">
 <style>
 :root{{color-scheme:dark;--bg:#0f172a;--bg-grad:linear-gradient(160deg,#0f172a 0%,#1e293b 50%,#0f2027 100%);--surface:#1e293b;--ov:255,255,255;
---t1:#f1f5f9;--t2:#cbd5e1;--t3:#94a3b8;--accent:#22c55e;--low:#22c55e;--mid:#f59e0b;--high:#f87171;--on:#0f172a;
+--t1:#f1f5f9;--t2:#cbd5e1;--t3:#94a3b8;--accent:#6fbf98;--low:#5eb8a4;--mid:#d9a55b;--high:#e8877c;--on:#0f172a;
 --nav-bg:rgba(15,23,42,.97);--panel-bg:rgba(15,23,42,.92);--warn-t:#fcd34d;--err-t:#fca5a5;--err-t2:#fecaca;--scroll:#334155}}
 :root[data-theme=light]{{color-scheme:light;--bg:#f8fafc;--bg-grad:linear-gradient(160deg,#f8fafc 0%,#eef2f7 100%);--surface:#ffffff;--ov:15,23,42;
---t1:#0f172a;--t2:#334155;--t3:#475569;--accent:#15803d;--low:#15803d;--mid:#b45309;--high:#dc2626;--on:#ffffff;
+--t1:#0f172a;--t2:#334155;--t3:#475569;--accent:#1d6b52;--low:#0f766e;--mid:#a15c07;--high:#b42318;--on:#ffffff;
 --nav-bg:rgba(255,255,255,.97);--panel-bg:rgba(255,255,255,.95);--warn-t:#92400e;--err-t:#b91c1c;--err-t2:#991b1b;--scroll:#cbd5e1}}
 @media (prefers-color-scheme:light){{:root:not([data-theme=dark]){{color-scheme:light;--bg:#f8fafc;--bg-grad:linear-gradient(160deg,#f8fafc 0%,#eef2f7 100%);--surface:#ffffff;--ov:15,23,42;
---t1:#0f172a;--t2:#334155;--t3:#475569;--accent:#15803d;--low:#15803d;--mid:#b45309;--high:#dc2626;--on:#ffffff;
+--t1:#0f172a;--t2:#334155;--t3:#475569;--accent:#1d6b52;--low:#0f766e;--mid:#a15c07;--high:#b42318;--on:#ffffff;
 --nav-bg:rgba(255,255,255,.97);--panel-bg:rgba(255,255,255,.95);--warn-t:#92400e;--err-t:#b91c1c;--err-t2:#991b1b;--scroll:#cbd5e1}}}}
 :root[data-theme=chats]{{color-scheme:light;--bg:#fff4f6;--bg-grad:linear-gradient(170deg,#fff4f6 0%,#fdeef3 100%);--surface:#ffffff;--ov:120,40,80;
 --t1:#3a1f36;--t2:#5e3b58;--t3:#74536e;--accent:#b8325f;--low:#0e7a6b;--mid:#a85a07;--high:#b42323;--on:#ffffff;

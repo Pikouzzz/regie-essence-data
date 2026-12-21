@@ -237,3 +237,50 @@ export function portee(s, autonomie) {
   const besoin = s.kmTrajet + (s.detour||0)/2;
   return { ok: besoin<=autonomie, limite: besoin<=autonomie && besoin>0.85*autonomie, besoin };
 }
+
+// ── Comparaison des prix (une seule règle pour toute l'app) ─────────────────────
+export const MIN_COMPARAISON = 8;   // en dessous, pas assez de stations pour dire « bas » ou « élevé »
+function quantile(sorted, q) {
+  if (!sorted.length) return null;
+  const pos=(sorted.length-1)*q, lo=Math.floor(pos), hi=Math.ceil(pos);
+  return sorted[lo]+(sorted[hi]-sorted[lo])*(pos-lo);
+}
+export function rangeOf(vals) {
+  const s = vals.filter(v=>v!=null).sort((a,b)=>a-b);
+  return {
+    min: s.length?s[0]:null, max: s.length?s[s.length-1]:null,
+    p20: quantile(s,0.2), med: quantile(s,0.5), p80: quantile(s,0.8),
+    avg: s.length?s.reduce((a,b)=>a+b,0)/s.length:null, n: s.length,
+    nMin: s.length ? s.filter(v=>v===s[0]).length : 0,   // nombre de stations au prix le plus bas
+  };
+}
+// « low » seulement si le prix est sous le prix courant (médiane) : quand beaucoup de stations ont
+// le même prix, ce prix courant n'est ni bas ni élevé. Même prix partout → aucun niveau.
+export function niveauPrix(p, r) {
+  if (p==null||!r||r.min==null||r.min===r.max||r.n<MIN_COMPARAISON) return null;
+  if (p<=r.p20 && p<r.med) return "low";
+  if (p>=r.p80 && p>r.med) return "high";
+  return "mid";
+}
+// Étiquette « Le moins cher » : seulement si ce prix est vraiment à part (au plus 2 stations à ce prix)
+export function estLeMoinsCher(p, r) {
+  return p!=null && r!=null && r.min!=null && p===r.min && r.max>r.min && r.nMin<=2;
+}
+// Ce qu'un plein à cette station fait gagner (> 0) ou perdre (< 0), en $, et par rapport à quoi :
+// - « proche » : la station la plus proche, essence de l'aller-retour comprise (position connue)
+// - « trajet » : le prix moyen du trajet, détour compris
+// - « moyenne » : le prix moyen de la zone (prix seulement)
+export function comparerPlein({ station, carb, plein, conso, range, proche }) {
+  const p = station?.[carb];
+  if (p==null) return null;
+  if (station.kmTrajet!=null) {
+    if (range?.avg==null || (range.n??0)<MIN_COMPARAISON) return null;
+    return { ref:"trajet", montant: range.avg/100*plein - coutPlein(station, carb, plein, conso) };
+  }
+  if (proche && station.dist!=null && proche.dist!=null && proche[carb]!=null) {
+    if (proche.id===station.id) return { ref:"proche", montant:0, estLaPlusProche:true };
+    return { ref:"proche", montant: coutPleinAllerRetour(proche, carb, plein, conso) - coutPleinAllerRetour(station, carb, plein, conso) };
+  }
+  if (range?.avg==null || (range.n??0)<MIN_COMPARAISON) return null;
+  return { ref:"moyenne", montant: (range.avg-p)*plein/100 };
+}

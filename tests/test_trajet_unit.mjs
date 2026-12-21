@@ -94,4 +94,21 @@ const m2 = T.meilleurPresDeMoi([{id:'a',regulier:160,dist:1},{id:'b',regulier:16
 v(m2.estLaPlusProche && m2.economie===0, 'la plus proche est aussi la meilleure → économie 0');
 v(T.meilleurPresDeMoi([{id:'x',regulier:150,dist:null}], 'regulier', 50, 8.5)===null, 'sans distance → aucun choix');
 
+// Niveaux de prix : beaucoup de stations au même prix → ce prix n'est pas « bas »
+const zp1 = T.rangeOf([158.9,161.9,161.9,161.9,161.9,161.9,161.9,161.9,161.9,164.9]);
+v(T.niveauPrix(161.9, zp1)==='mid', 'prix courant (8 stations sur 10) → moyen, pas bas : '+T.niveauPrix(161.9, zp1));
+v(T.niveauPrix(158.9, zp1)==='low' && T.niveauPrix(164.9, zp1)==='high', 'seul prix plus bas → bas ; seul plus haut → élevé');
+v(T.niveauPrix(160, T.rangeOf(Array(10).fill(160)))===null, 'même prix partout → aucun niveau');
+v(T.estLeMoinsCher(158.9, zp1), 'une seule station au prix le plus bas → « le moins cher »');
+const zp2 = T.rangeOf([159.9,159.9,159.9,159.9,161.9,161.9,162.9,162.9,163.9,163.9]);
+v(!T.estLeMoinsCher(159.9, zp2), '4 stations au prix le plus bas → pas d\'étiquette « le moins cher »');
+v(!T.estLeMoinsCher(160, T.rangeOf(Array(10).fill(160))), 'même prix partout → pas d\'étiquette');
+// Comparaison d'un plein : même chiffre que le « meilleur choix »
+const zone10 = T.rangeOf([158.9,160,161,162,162.9,163,164,165]);
+const cp1 = T.comparerPlein({ station:pres[1], carb:'regulier', plein:50, conso:8.5, range:zone10, proche:pres[0] });
+v(cp1.ref==='proche' && Math.abs(cp1.montant-m.economie)<1e-9, 'fiche = même économie que le meilleur choix ('+cp1.montant.toFixed(2)+' $)');
+v(T.comparerPlein({ station:pres[0], carb:'regulier', plein:50, conso:8.5, range:zone10, proche:pres[0] }).estLaPlusProche, 'la plus proche → « c\'est la plus proche »');
+const cp3 = T.comparerPlein({ station:{id:'z',regulier:160}, carb:'regulier', plein:50, conso:8.5, range:T.rangeOf([158,159,160,161,162,163,164,165]) });
+v(cp3.ref==='moyenne' && Math.abs(cp3.montant-0.75)<1e-9, 'sans position → vs moyenne de la zone ('+cp3.montant.toFixed(2)+' $)');
+
 console.log(`\nRésultat : ${ok} réussis, ${ko} échoués`); process.exit(ko?1:0);

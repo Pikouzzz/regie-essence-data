@@ -13,7 +13,7 @@ const CARBURANTS = [
 ];
 const RAYONS = [5, 10, 25, 50, 100];
 const APP_NAME = "Écono Gaz";
-const APP_VERSION = "13.0";
+const APP_VERSION = "13.1";
 const CONTACT_EMAIL = "econogaz.app@gmail.com";
 const SOURCE_NOM = "Régie essence Québec, Régie de l'énergie"; // mention exigée par la Régie (courriel du 2026-10-06)
 // config.json (modifiable sur GitHub sans reconstruire l'app) : lien de don, compteur de visites
@@ -705,7 +705,9 @@ function cadreStations(stations, extra) {
 }
 
 // cle : change quand la zone affichée change (région, rayon) → la carte se recadre. ajuster : cadrer sur les stations reçues.
-function CarteView({ stations, carb, gps, priceRange, onSelectStation, focusStation, onFocusDone, route, cle, ajuster, compact }) {
+// toutes (facultatif) : toutes les stations du Québec. La carte affiche alors celles de la partie visible, mises à jour
+// quand on se déplace ; les couleurs comparent les stations visibles entre elles. Sans « toutes » : seulement « stations ».
+function CarteView({ stations, toutes, carb, gps, priceRange, onSelectStation, focusStation, onFocusDone, route, cle, ajuster, compact }) {
   const mapRef      = useRef(null);
   const leafletRef  = useRef(null);
   const markersRef  = useRef(null);
@@ -716,6 +718,8 @@ function CarteView({ stations, carb, gps, priceRange, onSelectStation, focusStat
   stationsRef.current = stations;
   const selectRef   = useRef(onSelectStation);
   selectRef.current = onSelectStation;
+  // Partie visible de la carte (mise à jour à la fin de chaque déplacement ou zoom)
+  const [cadreVu, setCadreVu] = useState(null);
 
   // Mettre à jour focusRef à chaque changement
   useEffect(() => { focusRef.current = focusStation; }, [focusStation]);
@@ -753,14 +757,34 @@ function CarteView({ stations, carb, gps, priceRange, onSelectStation, focusStat
     }).addTo(map);
 
     leafletRef.current = map;
+    // Fin d'un déplacement ou d'un zoom : on note la partie visible (petit délai pour ne pas recalculer pendant un geste)
+    let attente = null;
+    map.on("moveend", ()=>{ clearTimeout(attente); attente = setTimeout(()=>{ if (leafletRef.current) setCadreVu(map.getBounds()); }, 150); });
 
     // Si un focus était en attente, le consommer maintenant
     if (focus?.lat && focus?.lng) {
       onFocusDone();
     }
 
-    return () => { map.remove(); leafletRef.current = null; };
+    return () => { clearTimeout(attente); map.remove(); leafletRef.current = null; };
   }, []);
+
+  // Stations à afficher et comparaison des couleurs.
+  // Avec « toutes » : stations dans la partie visible (+ une marge, pour ne pas voir le bord se remplir), plus celles reçues
+  // (zone, station épinglée). Couleurs : stations visibles comparées entre elles ; s'il y en a trop peu, la zone.
+  const { affichees, rangeVu } = useMemo(()=>{
+    if (!toutes || !cadreVu) return { affichees: stations, rangeVu: priceRange?.[carb] };
+    const large = cadreVu.pad(0.5);
+    const ids = new Set();
+    const liste = [];
+    for (const s of stations) { ids.add(s.id); liste.push(s); }
+    for (const s of toutes) if (s.lat && s.lng && !ids.has(s.id) && large.contains([s.lat, s.lng])) liste.push(s);
+    const visibles = liste.filter(s=>s.lat && s.lng && cadreVu.contains([s.lat, s.lng])).map(s=>s[carb]);
+    const r = rangeOf(visibles);
+    return { affichees: liste, rangeVu: r.n>=MIN_COMPARAISON ? r : priceRange?.[carb] };
+  }, [toutes, cadreVu, stations, carb, priceRange]);
+  const rangeVuRef = useRef(rangeVu);
+  rangeVuRef.current = rangeVu;
 
   // Cadrage : à l'ouverture, puis quand la zone change (région, rayon, position).
   // Un trajet se cadre lui-même ; une station demandée (« Voir sur la carte ») garde la priorité.
@@ -804,11 +828,16 @@ function CarteView({ stations, carb, gps, priceRange, onSelectStation, focusStat
     map.attributionControl.addAttribution("Itinéraire : OSRM / FOSSGIS");
   }, [route]);
 
-  // Mettre à jour les marqueurs quand stations/carb changent
+  // Mettre à jour les marqueurs quand les stations affichées, le carburant ou la comparaison changent
+  const signatureRef = useRef("");
   useEffect(() => {
     const L = window.L;
     const map = leafletRef.current;
     if (!L || !map) return;
+    // Même stations, même carburant, mêmes seuils de couleur qu'avant le déplacement : rien à redessiner
+    const sig = carb+"|"+[rangeVu?.p20, rangeVu?.p80, rangeVu?.n].join(",")+"|"+affichees.length+"|"+affichees.map(s=>s.id+":"+s[carb]).join(",");
+    if (sig===signatureRef.current && markersRef.current) return;
+    signatureRef.current = sig;
 
     // Supprimer anciens clusters
     if (markersRef.current) {
@@ -823,8 +852,7 @@ function CarteView({ stations, carb, gps, priceRange, onSelectStation, focusStat
         const markers = c.getAllChildMarkers();
         const prices = markers.map(m => m.options.price).filter(p => p != null).sort((a,b)=>a-b);
         const median = prices.length ? prices[Math.floor(prices.length/2)] : null;
-        const range  = priceRange?.[carb];
-        const col    = priceColor(median, range);
+        const col    = priceColor(median, rangeVuRef.current);
         return L.divIcon({
           html: "<div style=\"background:"+col+";color:var(--on);border-radius:50%;width:36px;height:36px;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:12px;border:2px solid rgba(255,255,255,0.5);box-shadow:0 2px 8px rgba(0,0,0,0.4)\">"+count+"</div>",
           className: "", iconSize: [36,36], iconAnchor: [18,18],
@@ -832,9 +860,9 @@ function CarteView({ stations, carb, gps, priceRange, onSelectStation, focusStat
       },
     });
 
-    const range = priceRange?.[carb];
+    const range = rangeVu;
     const marqueurs = [];
-    stations.forEach(s => {
+    affichees.forEach(s => {
       if (!s.lat || !s.lng) return;
       const p   = s[carb];
       const col = priceColor(p, range);
@@ -850,7 +878,7 @@ function CarteView({ stations, carb, gps, priceRange, onSelectStation, focusStat
 
     map.addLayer(cluster);
     markersRef.current = cluster;
-  }, [stations, carb, priceRange]);
+  }, [affichees, carb, rangeVu]);
 
   // Hauteur = espace réellement disponible entre le haut de la carte et la barre de navigation
   const boxRef = useRef(null);
@@ -1503,6 +1531,8 @@ export default function App() {
   const favsAbsents = useMemo(()=>{ if (!stations.length) return []; const ids=new Set(stations.map(s=>s.id)); return [...favs].filter(id=>!ids.has(id)); },[stations,favs]);
 
   // Carte = zone courante, plus la station à centrer si elle est hors de la zone (ex. un favori dans une autre région)
+  // Carte : toutes les stations visibles du Québec (sans Costco si non-membre) ; la carte garde celles de la partie affichée
+  const toutesCarte = useMemo(()=>stationsWithDist.filter(s=>compte(s) && s[carb]!=null),[stationsWithDist, compte, carb]);
   const stationsCarte = useMemo(()=>{
     const z = zone.filter(s=>s[carb]!=null);
     if (epinglee && !z.some(s=>s.id===epinglee.id)) { const f = stationsWithDist.find(s=>s.id===epinglee.id); if (f && f[carb]!=null) return [...z, f]; }
@@ -1623,6 +1653,7 @@ export default function App() {
           ) : (
             <CarteView
               stations={stationsCarte}
+              toutes={toutesCarte}
               carb={carb}
               gps={gps}
               priceRange={priceRange}

@@ -4,7 +4,7 @@ import "leaflet.markercluster";
 import "leaflet/dist/leaflet.css";
 import "leaflet.markercluster/dist/MarkerCluster.css";
 import "leaflet.markercluster/dist/MarkerCluster.Default.css";
-import { DETOURS, villesDepuisStations, chercherVilles, itineraireOSRM, itineraireEstime, corridor, meilleurChoix, coutPlein, longueurTrace, pointAuKm, portee, cleVille } from "./trajet.js";
+import { DETOURS, villesDepuisStations, chercherVilles, itineraireOSRM, itineraireEstime, corridor, meilleurChoix, coutPlein, longueurTrace, pointAuKm, portee, cleVille, meilleurPresDeMoi } from "./trajet.js";
 
 const CARBURANTS = [
   { key: "regulier", label: "Ordinaire", color: "var(--accent)" },
@@ -13,7 +13,7 @@ const CARBURANTS = [
 ];
 const RAYONS = [5, 10, 25, 50, 100];
 const APP_NAME = "Écono Gaz";
-const APP_VERSION = "12.8";
+const APP_VERSION = "13.0";
 const CONTACT_EMAIL = "econogaz.app@gmail.com";
 const SOURCE_NOM = "Régie essence Québec, Régie de l'énergie"; // mention exigée par la Régie (courriel du 2026-10-06)
 // config.json (modifiable sur GitHub sans reconstruire l'app) : lien de don, compteur de visites
@@ -50,21 +50,13 @@ function TeteChat({ taille=30 }) {
 }
 const estChats = () => typeof document!=="undefined" && document.documentElement.dataset.theme==="chats";
 const VUES = [
-  { key:"liste",   label:"Stations", icon:"☰" },
+  { key:"liste",   label:"Près de moi", icon:"☰" },
   { key:"trajet",  label:"Trajet",   icon:"↝" },
   { key:"favoris", label:"Favoris",  icon:"♥" },
   { key:"carte",   label:"Carte",    icon:"⊙" },
 ];
-const TRIS = {
-  distance:  "Plus proche d'abord",
-  prix_asc:  "Moins cher d'abord",
-  prix_desc: "Plus cher d'abord",
-  nom:       "Nom de la station (A à Z)",
-  region:    "Par région",
-};
 const REPORT_EMAIL = "req_enquete@regie-energie.qc.ca"; // adresse indiquée dans la FAQ consommateurs de la Régie
 const TIER_COLOR = { low:"var(--low)", mid:"var(--mid)", high:"var(--high)" };
-const TIER_LABEL = { low:"Bas prix", mid:"Prix moyen", high:"Prix élevé" };
 const NONE_COLOR = "var(--t3)";
 const ON_COLOR   = "var(--on)"; // texte sur fond coloré (sombre en thème sombre, blanc en thème clair)
 
@@ -269,7 +261,6 @@ function priceTier(p, r) {
   return "mid";
 }
 function priceColor(p, r) { return TIER_COLOR[priceTier(p,r)] ?? NONE_COLOR; }
-function priceLabel(p, r) { return TIER_LABEL[priceTier(p,r)] ?? null; }
 function fmtArgent(v) { return Math.abs(v).toLocaleString("fr-CA",{style:"currency",currency:"CAD"}); }
 function fmtMaj(ts) {
   const d = new Date(ts);
@@ -329,48 +320,42 @@ function GpsAide({ err, onRetry, onClose }) {
 }
 
 // ── Carte de station (liste et favoris) ───────────────────────
-function StationCard({ s, carb, range, best, bestLabel="Le moins cher", showDist, showRegion, fav, onToggleFav, onSelect, onCarte, navApp, trajetInfo, extra, autresCarb=true }) {
-  const cInfo = CARBURANTS.find(c=>c.key===carb);
+// Pictogrammes (traits, couleur du texte courant)
+function Ico({ nom, taille=20, epais=2 }) {
+  const d = {
+    pin:   <><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></>,
+    coeur: <path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>,
+    route: <><circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><path d="M8 19h7a3.5 3.5 0 0 0 0-7H9a3.5 3.5 0 0 1 0-7h7"/></>,
+    carte: <><path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2-6-2z"/><path d="M9 4v14M15 6v14"/></>,
+    liste: <path d="M4 6h16M4 12h16M4 18h16"/>,
+    loupe: <><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></>,
+    go:    <path d="M3 11l18-8-8 18-2-8-8-2z"/>,
+    reglages: <><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></>,
+    bas:   <path d="M6 9l6 6 6-6"/>,
+  }[nom];
+  return <svg aria-hidden="true" width={taille} height={taille} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={epais} strokeLinecap="round" strokeLinejoin="round" style={{flexShrink:0}}>{d}</svg>;
+}
+
+function StationCard({ s, carb, range, best, bestLabel="Le moins cher", showDist, onSelect, trajetInfo, extra, fav }) {
   const p = s[carb];
   const pColor = priceColor(p, range);
+  const sousTitre = [showDist&&s.dist!=null ? "≈"+NBSP+fmtDist(s.dist)+(s.pont?" (pont)":"") : null, s.adresse].filter(Boolean).join(" · ");
   return (
-    <div className="card" role="button" tabIndex={0} aria-label={(s.banniere||"Station")+", "+s.adresse+", "+(fmt(p)??"prix non disponible")}
-      onKeyDown={e=>{ if(e.target===e.currentTarget&&(e.key==="Enter"||e.key===" ")){ e.preventDefault(); onSelect(s); } }} onClick={()=>onSelect(s)}
-      style={{background:best?"rgba(var(--ov),0.06)":"rgba(var(--ov),0.03)",border:best?"1px solid rgba(var(--ov),0.15)":"1px solid rgba(var(--ov),0.07)",borderRadius:"var(--rayon-carte,16px)",padding:"13px 14px",marginBottom:9,display:"flex",alignItems:"center",gap:12,cursor:"pointer",transition:"transform 0.15s"}}>
+    <button className="card" onClick={()=>onSelect(s)} aria-label={(s.banniere||"Station")+", "+s.adresse+", "+(fmt(p)??"prix non disponible")+(fav?", favori":"")}
+      style={{width:"100%",textAlign:"left",fontFamily:"inherit",color:"var(--t1)",background:best?"rgba(var(--ov),0.06)":"var(--surface)",border:best?"1px solid var(--accent)":"1px solid rgba(var(--ov),0.08)",borderRadius:"var(--rayon-carte,14px)",padding:"11px 14px",marginBottom:6,display:"flex",alignItems:"center",gap:12,cursor:"pointer",transition:"transform 0.15s"}}>
       <div style={{flex:1,minWidth:0}}>
-        <div style={{display:"flex",alignItems:"center",gap:6,marginBottom:2}}>
-          <span style={{fontWeight:600,fontSize:14,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{s.banniere||"—"}</span>
+        <div style={{display:"flex",alignItems:"center",gap:6}}>
+          <span style={{fontWeight:600,fontSize:15,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{s.banniere||"—"}</span>
+          {fav && <span aria-hidden="true" style={{color:"var(--high)",fontSize:12}}>♥</span>}
         </div>
-        {best && <div style={{display:"inline-flex",alignItems:"center",gap:4,background:"var(--accent)",color:ON_COLOR,fontSize:11,fontWeight:700,padding:"2px 7px",borderRadius:estChats()?999:6,margin:"2px 0 4px"}}>{estChats() ? <Patte taille={12}/> : "✓"} {bestLabel}</div>}
-        <div style={{fontSize:11,color:"var(--t3)",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{s.adresse}</div>
-        {s.costco && <div style={{fontSize:11,color:"var(--warn-t)",marginTop:2}}>* Réservé aux membres Costco</div>}
-        <div style={{display:"flex",gap:10,marginTop:4,alignItems:"center",flexWrap:"wrap"}}>
-          {showDist&&s.dist!=null && <span style={{fontSize:11,color:"var(--accent)",fontWeight:600}}>{"📍"} ≈{NBSP}{fmtDist(s.dist)}{s.pont?" (pont)":""}</span>}
-          {trajetInfo && <span style={{fontSize:11,color:"var(--accent)",fontWeight:600}}>{trajetInfo}</span>}
-          {autresCarb && CARBURANTS.filter(c=>c.key!==carb).map(c=>(
-            <span key={c.key} style={{fontSize:11,color:"var(--t3)"}}>{c.label} {s[c.key]!=null?fmt(s[c.key]):"non offert"}</span>
-          ))}
-          {showRegion && <span style={{fontSize:11,color:"var(--t3)"}}>{s.region}</span>}
-        </div>
+        {best && <div style={{display:"inline-flex",alignItems:"center",gap:4,background:"var(--accent)",color:ON_COLOR,fontSize:11,fontWeight:700,padding:"2px 7px",borderRadius:estChats()?999:6,margin:"3px 0 2px"}}>{estChats() ? <Patte taille={12}/> : "✓"} {bestLabel}</div>}
+        <div style={{fontSize:12,color:"var(--t3)",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{sousTitre}</div>
+        {trajetInfo && <div style={{fontSize:12,color:"var(--accent)",fontWeight:600,marginTop:1}}>{trajetInfo}</div>}
+        {s.costco && <div style={{fontSize:11,color:"var(--warn-t)",marginTop:1}}>Réservé aux membres Costco</div>}
         {extra}
-        <div style={{display:"flex",gap:6,marginTop:8}}>
-          <button onClick={e=>{ e.stopPropagation(); onCarte(s); }}
-            style={{background:"rgba(var(--ov),0.06)",border:"1px solid rgba(var(--ov),0.12)",borderRadius:8,padding:"8px 12px",cursor:"pointer",color:"var(--t2)",fontSize:12,fontFamily:"inherit",fontWeight:500,whiteSpace:"nowrap"}}>
-            🌐 Carte
-          </button>
-          <a href={navUrl(s,navApp)} target="_blank" rel="noreferrer" onClick={e=>e.stopPropagation()}
-            style={{background:"rgba(var(--ov),0.06)",border:"1px solid rgba(var(--ov),0.12)",borderRadius:8,padding:"8px 12px",cursor:"pointer",color:"var(--t2)",fontSize:12,fontWeight:500,textDecoration:"none",whiteSpace:"nowrap"}}>
-            🧭 Itinéraire
-          </a>
-        </div>
       </div>
-      <div style={{display:"flex",flexDirection:"column",alignItems:"flex-end",gap:6,flexShrink:0}}>
-        <button onClick={e=>{ e.stopPropagation(); onToggleFav(s.id); }} aria-pressed={fav} aria-label={fav?"Retirer des favoris":"Ajouter aux favoris"}
-          style={{background:"none",border:"none",cursor:"pointer",fontSize:22,lineHeight:1,width:44,height:44,margin:"-10px -10px -6px 0",color:fav?"var(--high)":"var(--t3)"}}>{fav?"♥":"♡"}</button>
-        <div style={{fontFamily:POLICE_MONO,fontSize:22,fontWeight:500,lineHeight:1,color:pColor}}>{fmt(p)??"—"}</div>
-        <div style={{fontSize:11,color:"var(--t3)"}}>{cInfo.label}, le litre</div>
-      </div>
-    </div>
+      <div style={{fontFamily:POLICE_MONO,fontSize:20,fontWeight:600,color:pColor,flexShrink:0}}>{fmt(p)??"—"}</div>
+    </button>
   );
 }
 
@@ -583,7 +568,6 @@ function StationSheet({ station, carb, gps, priceRange, onClose, onVoirCarte, fa
   const activeP  = station[carb];
   const zone     = priceRange?.[carb];
   const aColor   = priceColor(activeP, zone);
-  const aLabel   = priceLabel(activeP, zone);
   // Économie sur un plein vs moyenne de la zone (prix en ¢/L)
   const eco      = activeP!=null&&zone?.avg!=null ? (zone.avg-activeP)*plein/100 : null;
   // Coût en essence de l'aller-retour jusqu'à la station (selon la consommation du véhicule)
@@ -592,132 +576,115 @@ function StationSheet({ station, carb, gps, priceRange, onClose, onVoirCarte, fa
   const mailUrl  = "mailto:"+REPORT_EMAIL+"?subject="+encodeURIComponent("Signalement prix - "+(station.banniere||"")+" - "+station.adresse)
     +"&body="+encodeURIComponent("Station : "+(station.banniere||"")+"\nAdresse : "+station.adresse+"\nPrix affiché dans l'app : "+CARBURANTS.map(c=>c.label+" "+(fmt(station[c.key])??"n/d")).join(", ")+"\nPrix constaté à la pompe : ");
 
+  const ecart = activeP!=null&&zone?.avg!=null&&(zone.n??0)>=MIN_COMPARAISON ? activeP-zone.avg : null;   // ¢/L par rapport à la moyenne
+  const lien = { background:"none", border:"none", padding:"8px 0", color:"var(--t2)", fontSize:13, fontWeight:600, cursor:"pointer", fontFamily:"inherit", textDecoration:"underline" };
+
   return (
-    <div onClick={onBackdrop} style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.65)",zIndex:2000,display:"flex",alignItems:"flex-end",backdropFilter:"blur(4px)"}}>
+    <div onClick={onBackdrop} style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.55)",zIndex:2000,display:"flex",alignItems:"flex-end",backdropFilter:"blur(3px)"}}>
       <div ref={sheetRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={"Détails "+(station.banniere||"station")}
         onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd}
-        style={{transform:dragY?"translateY("+dragY+"px)":undefined,transition:dragY?"none":"transform 0.2s",width:"100%",maxWidth:480,margin:"0 auto",background:"var(--surface)",borderRadius:"20px 20px 0 0",padding:"0 0 40px",maxHeight:"85vh",overflowY:"auto",overscrollBehavior:"contain",outline:"none",animation:"sheetUp 0.28s cubic-bezier(0.34,1.2,0.64,1)",borderTop:"2px solid "+aColor}}>
-        <div style={{display:"flex",justifyContent:"center",padding:"12px 0 4px"}}>
-          <div style={{width:40,height:4,borderRadius:2,background:"rgba(var(--ov),0.15)"}} />
+        style={{transform:dragY?"translateY("+dragY+"px)":undefined,transition:dragY?"none":"transform 0.2s",width:"100%",maxWidth:480,margin:"0 auto",background:"var(--surface)",borderRadius:"24px 24px 0 0",padding:"0 20px calc(28px + env(safe-area-inset-bottom))",maxHeight:"88vh",overflowY:"auto",overscrollBehavior:"contain",outline:"none",animation:"sheetUp 0.28s cubic-bezier(0.34,1.2,0.64,1)",color:"var(--t1)"}}>
+        <div style={{display:"flex",justifyContent:"center",padding:"10px 0 6px"}}>
+          <div style={{width:40,height:5,borderRadius:3,background:"rgba(var(--ov),0.15)"}} />
         </div>
-        <div style={{padding:"12px 20px 16px",borderBottom:"1px solid rgba(var(--ov),0.07)"}}>
-          <div style={{display:"flex",alignItems:"flex-start",justifyContent:"space-between",gap:12}}>
-            <div style={{minWidth:0}}>
-              <div style={{fontSize:20,fontWeight:700,letterSpacing:-0.3,color:"var(--t1)"}}>{station.banniere||"—"}</div>
-              <div style={{fontSize:12,color:"var(--t3)",marginTop:2}}>{station.adresse}</div>
-              {station.costco && <div style={{fontSize:12,color:"var(--warn-t)",marginTop:2}}>* Réservé aux membres Costco (carte de membre exigée à la pompe)</div>}
-              <div style={{fontSize:11,color:"var(--t3)",marginTop:1}}>{station.region}</div>
-            </div>
-            <div style={{display:"flex",gap:8,flexShrink:0}}>
-            <button onClick={()=>onToggleFav(station.id)} aria-pressed={fav} aria-label={fav?"Retirer des favoris":"Ajouter aux favoris"} style={{background:"rgba(var(--ov),0.08)",border:"none",borderRadius:"50%",width:42,height:42,cursor:"pointer",color:fav?"var(--high)":"var(--t3)",fontSize:19,display:"flex",alignItems:"center",justifyContent:"center"}}>{fav?"♥":"♡"}</button>
-            <button onClick={onClose} aria-label="Fermer" style={{background:"rgba(var(--ov),0.08)",border:"none",borderRadius:"50%",width:42,height:42,cursor:"pointer",color:"var(--t3)",fontSize:16,flexShrink:0,display:"flex",alignItems:"center",justifyContent:"center"}}>✕</button>
-            </div>
-          </div>
-          {activeP!=null && (
-            <div style={{marginTop:14,display:"flex",alignItems:"center",gap:10}}>
-              <span style={{fontFamily:POLICE_MONO,fontSize:32,fontWeight:700,color:aColor,lineHeight:1}}>{fmt(activeP)}</span>
-              <div style={{display:"flex",flexDirection:"column",gap:2}}>
-                <span style={{fontSize:11,color:"var(--t3)"}}>{cInfo.label}, le litre</span>
-                {aLabel && <span style={{fontSize:11,color:aColor,fontWeight:600}}>{aLabel}</span>}
+
+        <div style={{display:"flex",alignItems:"flex-start",gap:8,marginTop:8}}>
+          <div style={{flex:1,minWidth:0}}>
+            <div style={{fontSize:22,fontWeight:800,letterSpacing:-0.4}}>{station.banniere||"—"}</div>
+            <div style={{fontSize:14,color:"var(--t3)",marginTop:2}}>{station.adresse}</div>
+            {station.costco && <div style={{fontSize:12,color:"var(--warn-t)",marginTop:2}}>Réservé aux membres Costco (carte exigée à la pompe)</div>}
+            {gps&&station.dist!=null && <div style={{fontSize:14,color:"var(--accent)",fontWeight:600,marginTop:4}}>≈{NBSP}{fmtDist(station.dist)} de toi{station.pont ? ", par le "+station.pont : ""}</div>}
+            {station.kmTrajet!=null && (
+              <div style={{fontSize:14,color:"var(--accent)",fontWeight:600,marginTop:4}}>
+                Au km {Math.round(station.kmTrajet)} de ton trajet · {station.detour<0.1 ? "sur la route" : "détour ≈"+NBSP+fmtDist(station.detour)}
               </div>
-            </div>
-          )}
-          {eco!=null && (
-            <div style={{marginTop:10,fontSize:12,fontWeight:600,color:eco>0.05?TIER_COLOR.low:"var(--t3)"}}>
-              {eco>0.05 ? "Tu économises ≈ "+fmtArgent(eco)+" sur ton plein de "+plein+" L par rapport à la moyenne des stations affichées."
-               : eco<-0.05 ? "Tu paies ≈ "+fmtArgent(eco)+" de plus sur ton plein de "+plein+" L que la moyenne des stations affichées."
-               : "Prix dans la moyenne des stations affichées."}
-            </div>
-          )}
-          {gps&&station.dist!=null && (
-            <div style={{marginTop:8,fontSize:12,color:"var(--t3)"}}>
-              📍 ≈ {fmtDist(station.dist)} en voiture{station.pont ? ", par le "+station.pont : ""}
-              {coutTrajet!=null && <> · aller-retour ≈ {fmtArgent(coutTrajet)} d'essence</>}
-            </div>
-          )}
-          {!gps && station.kmTrajet==null && onLocaliser && station.lat && (
-            <button onClick={()=>{ setLocEtat("encours"); onLocaliser().then(()=>setLocEtat(null), ()=>setLocEtat("erreur")); }}
-              style={{marginTop:8,background:"none",border:"none",padding:0,color:"var(--t2)",fontSize:12,textDecoration:"underline",cursor:"pointer",fontFamily:"inherit"}}>
-              {locEtat==="encours" ? "Localisation…" : locEtat==="erreur" ? "📍 Position introuvable — réessayer" : "📍 Afficher la distance jusqu'ici"}
-            </button>
-          )}
-          {station.kmTrajet!=null && (
-            <div style={{marginTop:8,fontSize:12,color:"var(--t3)"}}>
-              🛣 Au km {Math.round(station.kmTrajet)} de ton trajet · {station.detour<0.1 ? "sur la route" : "détour ≈ "+fmtDist(station.detour)}
-              {activeP!=null && station.detour>=0.1 && <> (≈ {fmtArgent(station.detour*conso/100*activeP/100)} d'essence)</>}
-            </div>
-          )}
-        </div>
-        <div style={{padding:"16px 20px",borderBottom:"1px solid rgba(var(--ov),0.07)"}}>
-          <div style={{fontSize:11,fontWeight:600,color:"var(--t3)",textTransform:"uppercase",letterSpacing:1,marginBottom:10}}>Prix de cette station</div>
-          <div style={{display:"flex",gap:8}}>
-            {prix.map(c=>{
-              const range = priceRange?.[c.key];
-              const pc    = priceColor(c.val, range);
-              const pl    = priceLabel(c.val, range);
-              const active = c.key===carb;
-              return (
-                <div key={c.key} style={{flex:1,borderRadius:12,padding:"12px 8px",textAlign:"center",background:active?"rgba(var(--ov),0.08)":"rgba(var(--ov),0.03)",border:active?"1px solid rgba(var(--ov),0.18)":"1px solid rgba(var(--ov),0.05)"}}>
-                  <div style={{fontSize:11,color:active?"var(--t1)":"var(--t3)",fontWeight:active?600:400,marginBottom:6}}>{c.label}</div>
-                  {c.val!=null ? (
-                    <>
-                      <div style={{fontFamily:POLICE_MONO,fontSize:active?20:16,fontWeight:600,color:pc,lineHeight:1}}>{fmt(c.val)}</div>
-                      {pl && <div style={{fontSize:11,color:pc,marginTop:4,opacity:0.85}}>{pl}</div>}
-                    </>
-                  ) : station.inhabituels?.[c.key]!=null ? (
-                    <div style={{fontSize:12,color:"var(--warn-t)"}}>{fmt(station.inhabituels[c.key])}<br/>⚠ prix inhabituel</div>
-                  ) : <div style={{fontSize:12,color:"var(--t3)"}}>Non offert</div>}
-                </div>
-              );
-            })}
+            )}
+            {!gps && station.kmTrajet==null && onLocaliser && station.lat && (
+              <button onClick={()=>{ setLocEtat("encours"); onLocaliser().then(()=>setLocEtat(null), ()=>setLocEtat("erreur")); }} style={{...lien,padding:"4px 0",fontSize:12}}>
+                {locEtat==="encours" ? "Localisation…" : locEtat==="erreur" ? "Position introuvable — réessayer" : "Afficher la distance jusqu'ici"}
+              </button>
+            )}
           </div>
+          <button onClick={()=>onToggleFav(station.id)} aria-pressed={fav} aria-label={fav?"Retirer des favoris":"Ajouter aux favoris"} style={{background:"rgba(var(--ov),0.07)",border:"none",borderRadius:"50%",width:44,height:44,cursor:"pointer",color:fav?"var(--high)":"var(--t3)",fontSize:20,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>{fav?"♥":"♡"}</button>
+          <button onClick={onClose} aria-label="Fermer" style={{background:"rgba(var(--ov),0.07)",border:"none",borderRadius:"50%",width:44,height:44,cursor:"pointer",color:"var(--t3)",fontSize:16,flexShrink:0,display:"flex",alignItems:"center",justifyContent:"center"}}>✕</button>
         </div>
-        <div style={{padding:"16px 20px",display:"flex",gap:10}}>
-          <button onClick={()=>{ onClose(); onVoirCarte(station); }} style={{flex:1,display:"flex",alignItems:"center",justifyContent:"center",gap:8,padding:"12px",borderRadius:14,background:"rgba(var(--ov),0.06)",border:"1px solid rgba(var(--ov),0.1)",color:"var(--t3)",fontSize:13,fontWeight:600,cursor:"pointer",fontFamily:"inherit"}}>
-            {"🌐"} Voir sur la carte
-          </button>
-          <a href={navUrl(station,navApp)} target="_blank" rel="noreferrer" style={{flex:1,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:1,padding:"8px 12px",borderRadius:14,textDecoration:"none",background:aColor,border:"none",color:ON_COLOR,fontSize:13,fontWeight:700}}>
-            <span>{"🧭"} Itinéraire</span>
-            <span style={{fontSize:11,fontWeight:600,opacity:0.8}}>avec {navLabel(navApp)}</span>
+
+        {activeP!=null ? (
+          <div style={{display:"flex",alignItems:"baseline",gap:10,marginTop:18}}>
+            <span style={{fontFamily:POLICE_MONO,fontSize:48,fontWeight:700,letterSpacing:-1.5,color:aColor,lineHeight:1}}>{fmt(activeP)}</span>
+            <span style={{fontSize:13,color:"var(--t3)",lineHeight:1.3}}>{cInfo.label},<br/>le litre</span>
+          </div>
+        ) : <div style={{marginTop:18,fontSize:15,color:"var(--t3)"}}>{cInfo.label} : non offert à cette station.</div>}
+        {ecart!=null && Math.abs(ecart)>=0.05 && (
+          <div style={{display:"inline-block",marginTop:10,padding:"5px 10px",borderRadius:8,fontSize:13,fontWeight:700,background:"rgba(var(--ov),0.06)",color:aColor}}>
+            {dec(Math.abs(ecart))}{NBSP}¢ {ecart<0?"sous":"au-dessus de"} la moyenne{station.kmTrajet!=null?" du trajet":" du secteur"}
+          </div>
+        )}
+
+        {(eco!=null || coutTrajet!=null) && (
+          <div style={{marginTop:14,padding:"12px 14px",borderRadius:14,background:"rgba(var(--ov),0.04)",border:"1px solid rgba(var(--ov),0.08)",display:"grid",gridTemplateColumns:"repeat(2, minmax(0, 1fr))",gap:12}}>
+            {eco!=null && (
+              <div>
+                <div style={{fontSize:12,color:"var(--t3)"}}>Ton plein de {plein}{NBSP}L vs la moyenne</div>
+                <div style={{fontSize:17,fontWeight:700,marginTop:2,color:eco>0.05?TIER_COLOR.low:eco<-0.05?TIER_COLOR.high:"var(--t1)"}}>{Math.abs(eco)<0.05 ? "≈ pareil" : (eco>0?"−":"+")+NBSP+fmtArgent(eco)}</div>
+              </div>
+            )}
+            {coutTrajet!=null && (
+              <div>
+                <div style={{fontSize:12,color:"var(--t3)"}}>Essence de l'aller-retour</div>
+                <div style={{fontSize:17,fontWeight:700,marginTop:2}}>≈{NBSP}{fmtArgent(coutTrajet)}</div>
+              </div>
+            )}
+          </div>
+        )}
+
+        <div style={{marginTop:12,display:"flex",gap:14,flexWrap:"wrap",fontSize:14,color:"var(--t3)"}}>
+          {prix.filter(c=>c.key!==carb).map(c=>(
+            <span key={c.key}>{c.label} <b style={{color:"var(--t1)",fontWeight:600}}>{c.val!=null ? fmt(c.val) : station.inhabituels?.[c.key]!=null ? fmt(station.inhabituels[c.key])+" (prix inhabituel)" : "non offert"}</b></span>
+          ))}
+        </div>
+
+        {trajetNav && station.kmTrajet!=null && station.lat && station.lng ? (
+          <a href={urlTrajetAvecArret(trajetNav.dep, trajetNav.arr, station)} target="_blank" rel="noreferrer"
+            style={{marginTop:18,display:"flex",alignItems:"center",justifyContent:"center",gap:10,height:54,borderRadius:16,textDecoration:"none",background:"var(--accent)",color:ON_COLOR,fontSize:16,fontWeight:700}}>
+            <Ico nom="go" /> Y aller (arrêt ajouté au trajet)
           </a>
+        ) : (
+          <a href={navUrl(station,navApp)} target="_blank" rel="noreferrer"
+            style={{marginTop:18,display:"flex",alignItems:"center",justifyContent:"center",gap:10,height:54,borderRadius:16,textDecoration:"none",background:"var(--accent)",color:ON_COLOR,fontSize:16,fontWeight:700}}>
+            <Ico nom="go" /> Y aller avec {navLabel(navApp)}
+          </a>
+        )}
+        {trajetNav && station.kmTrajet!=null && <div style={{fontSize:11,color:"var(--t3)",marginTop:4,textAlign:"center"}}>Ouvre Google Maps avec tout le trajet et un arrêt à cette station.</div>}
+
+        <div style={{display:"flex",justifyContent:"space-between",gap:10,marginTop:6}}>
+          <button onClick={()=>{ onClose(); onVoirCarte(station); }} style={lien}>Voir sur la carte</button>
+          <button onClick={()=>setAutresApps(v=>!v)} aria-expanded={autresApps} style={{...lien,color:"var(--t3)",fontWeight:500}}>{trajetNav && station.kmTrajet!=null ? "Ouvrir dans une app GPS" : "Changer d'app GPS"}</button>
         </div>
-        <div style={{padding:"0 20px 12px"}}>
-          <button onClick={()=>setAutresApps(v=>!v)} aria-expanded={autresApps} style={{background:"none",border:"none",color:"var(--t3)",fontSize:12,cursor:"pointer",fontFamily:"inherit",padding:"2px 0",textDecoration:"underline"}}>
-            Ouvrir avec une autre app
-          </button>
-          {autresApps && (
-            <div style={{display:"flex",gap:8,marginTop:8}}>
+        {autresApps && (
+          <>
+            <div style={{display:"flex",gap:8,marginTop:4}}>
               {NAV_APPS.map(a=>(
                 <a key={a.key} href={navUrl(station,a.key)} target="_blank" rel="noreferrer" onClick={()=>{ onNavApp(a.key); setAutresApps(false); }}
-                  style={{flex:1,textAlign:"center",padding:"9px 4px",borderRadius:10,textDecoration:"none",fontSize:12,fontWeight:600,
+                  style={{flex:1,textAlign:"center",padding:"10px 4px",borderRadius:10,textDecoration:"none",fontSize:13,fontWeight:600,
                     background:a.key===navApp?"rgba(var(--ov),0.12)":"rgba(var(--ov),0.05)",border:"1px solid "+(a.key===navApp?"rgba(var(--ov),0.25)":"rgba(var(--ov),0.08)"),color:"var(--t1)"}}>
                   {a.label}{a.key===navApp?" ✓":""}
                 </a>
               ))}
             </div>
-          )}
-          {autresApps && <div style={{fontSize:11,color:"var(--t3)",marginTop:6}}>L'app choisie sera utilisée par défaut ensuite.</div>}
-        </div>
-        {trajetNav && station.kmTrajet!=null && station.lat && station.lng && (
-          <div style={{padding:"0 20px 12px"}}>
-            <a href={urlTrajetAvecArret(trajetNav.dep, trajetNav.arr, station)} target="_blank" rel="noreferrer"
-              style={{display:"block",textAlign:"center",padding:"10px",borderRadius:12,background:"rgba(var(--ov),0.06)",border:"1px solid rgba(var(--ov),0.1)",color:"var(--t1)",fontSize:12,fontWeight:600,textDecoration:"none"}}>
-              🛣 Tout le trajet avec un arrêt ici (Google Maps)
-            </a>
-          </div>
+            <div style={{fontSize:11,color:"var(--t3)",marginTop:6}}>L'app choisie sera utilisée par défaut ensuite.</div>
+          </>
         )}
-        <div style={{padding:"0 20px",display:"flex",gap:8}}>
+
+        <div style={{height:1,background:"rgba(var(--ov),0.08)",margin:"14px 0 8px"}} />
+        <div style={{display:"flex",justifyContent:"space-between",gap:10,flexWrap:"wrap"}}>
+          <a href={mailUrl} style={{...lien,color:"var(--t3)",fontWeight:500,fontSize:12}}>Le prix est faux ? Le signaler à la Régie</a>
           {typeof navigator!=="undefined" && navigator.share && (
             <button onClick={()=>navigator.share({title:station.banniere, text:(station.banniere||"Station")+(activeP!=null ? " · "+fmt(activeP)+" "+cInfo.label.toLowerCase() : "")+" · "+station.adresse, url:location.href.split("#")[0]}).catch(()=>{})}
-              style={{flex:1,display:"flex",alignItems:"center",justifyContent:"center",gap:6,padding:"10px",borderRadius:12,background:"rgba(var(--ov),0.03)",border:"1px solid rgba(var(--ov),0.06)",color:"var(--t3)",fontSize:12,cursor:"pointer",fontFamily:"inherit"}}>
-              {"↗"} Partager
-            </button>
+              style={{...lien,color:"var(--t3)",fontWeight:500,fontSize:12}}>Partager</button>
           )}
-          <a href={mailUrl} style={{flex:1,display:"flex",alignItems:"center",justifyContent:"center",gap:6,padding:"10px",borderRadius:12,background:"rgba(var(--ov),0.03)",border:"1px solid rgba(var(--ov),0.06)",color:"var(--t3)",fontSize:11,textDecoration:"none"}}>
-            {"⚠️"} Signaler un prix
-          </a>
         </div>
-        <div style={{padding:"12px 20px 0",fontSize:11,color:"var(--t3)",textAlign:"center"}}>Source : {SOURCE_NOM}</div>
+        <div style={{fontSize:11,color:"var(--t3)",marginTop:6}}>Source : {SOURCE_NOM}</div>
       </div>
     </div>
   );
@@ -990,6 +957,7 @@ function TrajetVue({ villes, trajet, setTrajet, resultat, calcul, onCalculer, ca
   const [nb, setNb]       = useState(PAS_TRAJET);
   const [posEnCours, setPosEnCours] = useState(false);
   const [posErr, setPosErr] = useState(null);
+  const [options, setOptions] = useState(false);   // autonomie et distance de la route : repliées par défaut
   const [infoAut, basculerAut] = useInfo();
   const [infoEcart, basculerEcart] = useInfo();
   const [infoOsrm, basculerOsrm] = useInfo();
@@ -1023,6 +991,17 @@ function TrajetVue({ villes, trajet, setTrajet, resultat, calcul, onCalculer, ca
     return { ...resultat, limite: pointAuKm(resultat.pts, aut/f) };
   },[resultat, aut]);
   const best = useMemo(()=>meilleurChoix(comptees, carb, reglages.plein, reglages.conso),[comptees,carb,reglages.plein,reglages.conso]);
+  const reperes = useMemo(()=>{
+    if (!resultat || !best) return [];
+    const pos = s => Math.min(96, Math.max(4, s.kmTrajet/resultat.km*100));
+    const choisis = [{ s:best, pos:pos(best), best:true }];
+    for (const s of [...comptees].sort((a,b)=>a[carb]-b[carb])) {
+      if (choisis.length>=3) break;
+      const p = pos(s);
+      if (choisis.every(c=>Math.abs(c.pos-p)>=16)) choisis.push({ s, pos:p, best:false });
+    }
+    return choisis;
+  },[resultat, best, comptees, carb]);
   const moinsCher = comptees.length ? [...comptees].sort((a,b)=>a[carb]-b[carb])[0] : null;
   // Économie du meilleur choix par rapport au prix moyen du trajet, détour compris
   const eco = best && range?.avg!=null ? range.avg/100*reglages.plein - coutPlein(best, carb, reglages.plein, reglages.conso) : null;
@@ -1043,7 +1022,6 @@ function TrajetVue({ villes, trajet, setTrajet, resultat, calcul, onCalculer, ca
 
   return (
     <div style={{padding:"14px 20px"}}>
-      <div style={{fontSize:12,fontWeight:600,color:"var(--t3)",marginBottom:10,textTransform:"uppercase",letterSpacing:1}}>Prix sur mon trajet · {cInfo.label}</div>
       <div style={{display:"flex",flexDirection:"column",gap:10,padding:"12px",borderRadius:16,background:"rgba(var(--ov),0.03)",border:"1px solid rgba(var(--ov),0.07)"}}>
         <VilleChamp id="trajet-dep" label="Départ" valeur={dep} villes={villes} onChoix={v=>setTrajet(t=>({...t, dep:v}))} onPosition={prendrePosition} positionEnCours={posEnCours} />
         {posErr && <GpsAide err={posErr} onRetry={prendrePosition} onClose={()=>setPosErr(null)} />}
@@ -1052,6 +1030,12 @@ function TrajetVue({ villes, trajet, setTrajet, resultat, calcul, onCalculer, ca
             style={{padding:"2px 12px",borderRadius:8,background:"rgba(var(--ov),0.06)",color:"var(--t2)",fontSize:15}}>⇅</button>
         </div>
         <VilleChamp id="trajet-arr" label="Arrivée" valeur={arr} villes={villes} onChoix={v=>setTrajet(t=>({...t, arr:v}))} />
+        <button type="button" onClick={()=>setOptions(o=>!o)} aria-expanded={options}
+          style={{alignSelf:"flex-start",display:"flex",alignItems:"center",gap:4,background:"none",border:"none",padding:"4px 0",color:"var(--t3)",fontSize:13,cursor:"pointer",fontFamily:"inherit",textAlign:"left"}}>
+          Options : {reglages.detourMax}{NBSP}km de la route · {aut ? "autonomie "+aut+NBSP+"km" : "autonomie non indiquée"}
+          <span style={{display:"inline-flex",transform:options?"rotate(180deg)":"none",transition:"transform 0.2s"}}><Ico nom="bas" taille={14} epais={2.4} /></span>
+        </button>
+        {options && <>
         <div>
           <div style={{display:"flex",alignItems:"center",gap:6}}>
             <label htmlFor="trajet-autonomie" style={{fontSize:11,color:"var(--t3)",fontWeight:600}}>Autonomie restante (facultatif)</label>
@@ -1077,6 +1061,7 @@ function TrajetVue({ villes, trajet, setTrajet, resultat, calcul, onCalculer, ca
             ))}
           </div>
         </div>
+        </>}
         <button className="tab" disabled={!pret||calcul.enCours} onClick={onCalculer}
           style={{padding:"12px",borderRadius:12,background:pret?"var(--accent)":"rgba(var(--ov),0.08)",color:pret?ON_COLOR:"var(--t3)",fontSize:14,fontWeight:700,cursor:pret?"pointer":"default"}}>
           {calcul.enCours ? <><span className="pulse">⟳</span> Calcul de l'itinéraire…</> : "Trouver les stations"}
@@ -1098,6 +1083,19 @@ function TrajetVue({ villes, trajet, setTrajet, resultat, calcul, onCalculer, ca
           <div style={{fontSize:12,color:"var(--t3)",marginTop:2}}>
             ≈ {Math.round(resultat.km)}{NBSP}km · {fmtDuree(resultat.min)} · {avecPrix.length} station{avecPrix.length>1?"s":""} à moins de {reglages.detourMax}{NBSP}km de la route
           </div>
+          {reperes.length>0 && (
+            <div aria-hidden="true" style={{position:"relative",height:50,margin:"10px 6px 0"}}>
+              <div style={{position:"absolute",left:0,right:0,top:32,height:4,borderRadius:2,background:"rgba(var(--ov),0.15)"}} />
+              <div style={{position:"absolute",left:-6,top:28,width:12,height:12,borderRadius:6,border:"3px solid var(--accent)",background:"var(--surface)",boxSizing:"border-box"}} />
+              <div style={{position:"absolute",right:-6,top:28,width:12,height:12,borderRadius:2,background:"var(--t1)"}} />
+              {reperes.map(r=>(
+                <div key={r.s.id} style={{position:"absolute",left:r.pos+"%",top:0,transform:"translateX(-50%)",display:"flex",flexDirection:"column",alignItems:"center"}}>
+                  <div style={{fontFamily:POLICE_MONO,fontSize:11,fontWeight:700,padding:"2px 6px",borderRadius:6,background:r.best?"var(--accent)":"rgba(var(--ov),0.08)",color:r.best?ON_COLOR:priceColor(r.s[carb],range),whiteSpace:"nowrap"}}>{dec(r.s[carb])}</div>
+                  <div style={{width:r.best?14:10,height:r.best?14:10,borderRadius:"50%",background:r.best?"var(--accent)":priceColor(r.s[carb],range),border:"2px solid var(--surface)",marginTop:r.best?5:7}} />
+                </div>
+              ))}
+            </div>
+          )}
           {aut && (()=>{
             const ok = aut>=resultat.km, aucune = nbAtteignables===0;
             const couleur = ok ? ["rgba(34,197,94,0.08)","rgba(34,197,94,0.3)","var(--low)"] : aucune ? ["rgba(248,113,113,0.1)","rgba(248,113,113,0.35)","var(--err-t)"] : ["rgba(245,158,11,0.1)","rgba(245,158,11,0.35)","var(--warn-t)"];
@@ -1118,9 +1116,8 @@ function TrajetVue({ villes, trajet, setTrajet, resultat, calcul, onCalculer, ca
 
           {best && (
             <div style={{marginTop:12}}>
-              <StationCard s={best} carb={carb} range={range} best bestLabel="Meilleur choix sur ton trajet" trajetInfo={info(best)} autresCarb={false}
+              <StationCard s={best} carb={carb} range={range} best bestLabel="Meilleur choix sur ton trajet" trajetInfo={info(best)}
                 fav={favs.has(best.id)} onToggleFav={toggleFav} onSelect={onSelect} navApp={navApp}
-                onCarte={st=>{ setCarteFocus(st); setMode("carte"); }}
                 extra={eco!=null && Math.abs(eco)>=0.05 && (
                   <div style={{fontSize:12,fontWeight:600,marginTop:6,color:eco>0?TIER_COLOR.low:"var(--t3)"}}>
                     {eco>0 ? "Tu économises ≈ "+fmtArgent(eco)+" sur ton plein de "+reglages.plein+" L, même en comptant le détour."
@@ -1161,9 +1158,8 @@ function TrajetVue({ villes, trajet, setTrajet, resultat, calcul, onCalculer, ca
             <>
               {tries.slice(0,nb).map(s=>(
                 <div key={s.id} style={{opacity: atteignable(s) ? 1 : 0.45}}>
-                  <StationCard s={s} carb={carb} range={range} trajetInfo={info(s)} autresCarb={false}
-                    fav={favs.has(s.id)} onToggleFav={toggleFav} onSelect={onSelect} navApp={navApp}
-                    onCarte={st=>{ setCarteFocus(st); setMode("carte"); }} />
+                  <StationCard s={s} carb={carb} range={range} trajetInfo={info(s)}
+                    fav={favs.has(s.id)} onToggleFav={toggleFav} onSelect={onSelect} navApp={navApp} />
                 </div>
               ))}
               {tries.length>nb && (
@@ -1184,36 +1180,34 @@ function TrajetVue({ villes, trajet, setTrajet, resultat, calcul, onCalculer, ca
   );
 }
 
-// ── Premier démarrage : quelques réglages pour personnaliser l'app ──
-function Accueil({ reglages:r, maj, onFin }) {
-  const navDefaut = IS_IOS ? "apple" : "google";
+// ── Premier démarrage : une seule question (le carburant), puis la position ──
+// Véhicule, Costco et app GPS gardent leurs valeurs par défaut (modifiables dans Réglages).
+function Accueil({ reglages:r, maj, onLocaliser, onChoisirLieu }) {
   const ref = useRef(null);
   useFenetreModale(ref);
   return (
     <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="accueil-titre" style={{position:"fixed",inset:0,zIndex:3000,background:"var(--bg-grad)",overflowY:"auto",overscrollBehavior:"contain",outline:"none"}}>
-      <div style={{maxWidth:480,margin:"0 auto",padding:"calc(env(safe-area-inset-top) + 20px) 20px calc(env(safe-area-inset-bottom) + 24px)",color:"var(--t1)",fontFamily:POLICE}}>
-        <div style={{fontSize:36}}>⛽</div>
-        <h1 id="accueil-titre" style={{fontSize:24,fontWeight:700,margin:"6px 0 4px"}}>Bienvenue sur {APP_NAME}</h1>
-        <div style={{fontSize:14,color:"var(--t2)",lineHeight:1.5}}>Quatre questions rapides pour adapter l'app à ton auto. Tu pourras tout changer plus tard dans Réglages.</div>
+      <div style={{maxWidth:480,minHeight:"100%",margin:"0 auto",boxSizing:"border-box",display:"flex",flexDirection:"column",padding:"calc(env(safe-area-inset-top) + 48px) 24px calc(env(safe-area-inset-bottom) + 28px)",color:"var(--t1)",fontFamily:POLICE}}>
+        <div style={{fontSize:44,lineHeight:1}} aria-hidden="true">{r.theme==="chats" ? <TeteChat taille={56}/> : "⛽"}</div>
+        <h1 id="accueil-titre" style={{fontSize:30,lineHeight:1.15,fontWeight:800,letterSpacing:-0.6,margin:"24px 0 0"}}>Le gaz le moins cher, près de toi.</h1>
+        <p style={{fontSize:16,color:"var(--t2)",lineHeight:1.5,margin:"12px 0 0"}}>Les prix officiels de la Régie, mis à jour toutes les 15 minutes.</p>
 
-        <Ligne titre="1. Ton carburant habituel" aide="Affiché par défaut dans la liste, la carte et Trajet. Tu peux toujours en changer en haut de l'écran.">
-          <Choix label="Carburant habituel" value={r.carbDefaut} onChange={v=>maj("carbDefaut",v)} options={CARBURANTS.map(c=>[c.key,c.label])} />
-        </Ligne>
-        <Ligne titre="2. Ton véhicule" note="Une estimation suffit." aide="La taille du plein sert à calculer combien tu économises sur un plein. La consommation sert à estimer ce que coûte un détour pour aller à une station. Pas besoin d'être exact.">
-          <div style={{display:"flex",flexDirection:"column",gap:10}}>
-            <Nombre label="la taille du plein" value={r.plein} onChange={v=>maj("plein",v)} min={10} max={200} step={5} unite="litres par plein" />
-            <Nombre label="la consommation" value={r.conso} onChange={v=>maj("conso",v)} min={2} max={30} step={0.5} unite="L / 100 km" />
-          </div>
-        </Ligne>
-        <Ligne titre="3. Es-tu membre Costco ?" note="Non : les stations Costco seront cachées." aide="Les stations Costco sont réservées aux membres. Oui : elles s'affichent. Non : elles sont cachées partout dans l'app. Modifiable dans Réglages.">
-          <Choix label="Membre Costco" value={r.costcoMembre} onChange={v=>maj("costcoMembre",v)} options={[[true,"Oui"],[false,"Non"]]} />
-        </Ligne>
-        <Ligne titre="4. Ton app de navigation" aide="L'app ouverte quand tu touches « Itinéraire » sur une station.">
-          <Choix label="App de navigation" value={r.navApp||navDefaut} onChange={v=>maj("navApp",v)} options={NAV_APPS.map(a=>[a.key,a.label])} />
-        </Ligne>
+        <div id="accueil-carb" style={{marginTop:32,fontSize:14,fontWeight:700}}>Ton carburant</div>
+        <div role="radiogroup" aria-labelledby="accueil-carb" style={{marginTop:10,display:"grid",gridTemplateColumns:"repeat(3, minmax(0, 1fr))",gap:8}}>
+          {CARBURANTS.map(c=>{ const actif = r.carbDefaut===c.key; return (
+            <button key={c.key} role="radio" aria-checked={actif} className="tab" onClick={()=>maj("carbDefaut",c.key)}
+              style={{height:52,borderRadius:14,fontSize:15,fontWeight:actif?700:600,background:actif?"var(--accent)":"var(--surface)",color:actif?ON_COLOR:"var(--t2)",border:actif?"1px solid var(--accent)":"1px solid rgba(var(--ov),0.12)"}}>{c.label}</button>
+          ); })}
+        </div>
 
-        <button className="tab" onClick={onFin} style={{width:"100%",marginTop:20,padding:"14px",borderRadius:14,background:"var(--accent)",color:ON_COLOR,fontSize:16,fontWeight:700}}>C'est parti</button>
-        <button onClick={onFin} style={{display:"block",margin:"12px auto 0",background:"none",border:"none",color:"var(--t3)",fontSize:13,textDecoration:"underline",cursor:"pointer",fontFamily:"inherit"}}>Passer (garder les réglages par défaut)</button>
+        <div style={{flex:1,minHeight:32}} />
+        <button className="tab" onClick={onLocaliser} style={{height:58,borderRadius:16,background:"var(--accent)",color:ON_COLOR,fontSize:17,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center",gap:10}}>
+          <Ico nom="pin" /> Voir les prix près de moi
+        </button>
+        <button className="tab" onClick={onChoisirLieu} style={{marginTop:10,height:52,borderRadius:16,background:"var(--surface)",border:"1px solid rgba(var(--ov),0.15)",color:"var(--t1)",fontSize:15,fontWeight:600}}>
+          Choisir une région
+        </button>
+        <p style={{fontSize:13,color:"var(--t3)",lineHeight:1.5,textAlign:"center",margin:"16px 0 0"}}>Ta position reste sur ton téléphone.<br/>Véhicule, Costco et app GPS : plus tard, dans Réglages.</p>
       </div>
     </div>
   );
@@ -1231,16 +1225,14 @@ export default function App() {
   // Station visible sauf si c'est un Costco et qu'on n'est pas membre (réglage « Je suis membre Costco »)
   const compte = useCallback(s=>reglages.costcoMembre || !s.costco,[reglages.costcoMembre]);
   const [carb, setCarb]             = useState(()=>CARBURANTS.some(c=>c.key===reglages.carbDefaut) ? reglages.carbDefaut : "regulier");
-  // Trajet a son propre carburant : celui des réglages par défaut (indépendant de l'onglet choisi dans Stations)
-  const [carbTrajet, setCarbTrajet] = useState(()=>CARBURANTS.some(c=>c.key===reglages.carbDefaut) ? reglages.carbDefaut : "regulier");
   // Un changement du carburant habituel (Réglages, écran de bienvenue) s'applique tout de suite, partout
-  useEffect(()=>{ if (CARBURANTS.some(c=>c.key===reglages.carbDefaut)) { setCarb(reglages.carbDefaut); setCarbTrajet(reglages.carbDefaut); } },[reglages.carbDefaut]);
+  useEffect(()=>{ if (CARBURANTS.some(c=>c.key===reglages.carbDefaut)) setCarb(reglages.carbDefaut); },[reglages.carbDefaut]);
   const [region, setRegion]         = useState(PREFS.region || "Toutes");
   const [favs, setFavs]             = useState(()=>new Set(Array.isArray(PREFS.favs)?PREFS.favs:[]));
   const [favsSig, setFavsSig] = useState(()=>PREFS.favsSig && typeof PREFS.favsSig==="object" ? PREFS.favsSig : {});
-  const [bienvenue, setBienvenue]   = useState(!PREFS.vu);
   const [accueil, setAccueil]       = useState(!PREFS.accueilFait);   // questions du premier démarrage
-  const regionRef = useRef(null);
+  const lieuRef = useRef(null);
+  const [recherche, setRecherche] = useState(false);   // champ de recherche replié par défaut
   const navApp = reglages.navApp || (IS_IOS ? "apple" : "google");
   const setNavApp = useCallback(v=>majReglage("navApp",v),[majReglage]);
   const autoGps = reglages.autoGps;
@@ -1331,9 +1323,8 @@ export default function App() {
   const trajetMemo = useMemo(()=>({ dep: trajet.dep?.type==="ville" ? trajet.dep.cle : trajet.dep?.type==="position" ? "@position" : null,
     arr: trajet.arr?.type==="ville" ? trajet.arr.cle : null }),[trajet]);
   useEffect(()=>{
-    ecrirePrefs({ reglages, region, favs:[...favs], favsSig, vu: !bienvenue, accueilFait: !accueil, trajet: trajetMemo });
-  },[reglages, region, favs, favsSig, bienvenue, accueil, trajetMemo]);
-  useEffect(()=>{ if (modeGps || region!=="Toutes") setBienvenue(false); },[modeGps, region]);
+    ecrirePrefs({ reglages, region, favs:[...favs], favsSig, vu: true, accueilFait: !accueil, trajet: trajetMemo });
+  },[reglages, region, favs, favsSig, accueil, trajetMemo]);
 
   // Favoris robustes : l'identifiant d'une station change si la Régie corrige son adresse ou ses coordonnées.
   // On garde aussi « bannière|adresse » pour retrouver la station, et on ne perd pas un favori absent d'un export.
@@ -1368,7 +1359,7 @@ export default function App() {
     if (!navigator.geolocation) { setGpsErr({type:"unsupported"}); return; }
     setGpsLoading(true); setGpsErr(null);
     navigator.geolocation.getCurrentPosition(
-      pos=>{ setGps({lat:pos.coords.latitude,lng:pos.coords.longitude,t:Date.now()}); setModeGps(true); setTri("distance"); setGpsLoading(false); },
+      pos=>{ setGps({lat:pos.coords.latitude,lng:pos.coords.longitude,t:Date.now()}); setModeGps(true); setGpsLoading(false); },
       err=>{ setGpsErr({type: err.code===1?"denied": err.code===3?"timeout":"unavailable"}); setGpsLoading(false); },
       {enableHighAccuracy:true,timeout:12000,maximumAge:60000}
     );
@@ -1488,11 +1479,18 @@ export default function App() {
     : region==="Toutes" ? "Le moins cher au Québec" : "Le moins cher · "+region;
   const maj     = dataTs ? fmtMaj(dataTs) : null;
   const cInfo   = CARBURANTS.find(c=>c.key===carb);
-  const totPg   = Math.ceil(filtered.length/PG);
-  const pageOk  = Math.min(page, Math.max(1, totPg));   // la liste a pu raccourcir (nouveaux prix) pendant qu'on était page 3
-  const paged   = filtered.slice((pageOk-1)*PG,pageOk*PG);
+
+  const paged   = filtered.slice(0, page*PG);
   const sansCe  = zone.filter(s=>s[carb]==null).length;
-  const scroll  = ()=>topRef.current?.scrollIntoView({behavior:"smooth"});
+  // Meilleur choix autour de moi (prix + essence de l'aller-retour), comparé à la station la plus proche
+  const meilleur = useMemo(()=>modeGps&&gps ? meilleurPresDeMoi(zone, carb, reglages.plein, reglages.conso) : null,[zone, carb, modeGps, gps, reglages.plein, reglages.conso]);
+  // Ville de la station la plus proche : « Près de moi · Montréal »
+  const villeProche = useMemo(()=>{
+    if (!modeGps || !gps) return null;
+    let p = null; for (const s of zone) if (s.dist!=null && (!p || s.dist<p.dist)) p = s;
+    const i = p?.adresse?.lastIndexOf(",") ?? -1;
+    return i>=0 ? p.adresse.slice(i+1).replace(/\s*\(.*\)\s*$/,"").trim() : null;
+  },[zone, modeGps, gps]);
 
   // Stations pour la carte = la zone courante (rayon GPS ou région)
   // Favoris : couleurs calculées sur tout le Québec (ils peuvent être hors de la zone)
@@ -1548,21 +1546,20 @@ export default function App() {
         .leaflet-control-attribution { font-size: 9px !important; line-height: 1.3 !important; max-width: 70%; }
       `}</style>
 
-      {/* Header */}
-      <div style={{padding:"calc(env(safe-area-inset-top) + 14px) 20px 12px",borderBottom:"1px solid rgba(var(--ov),0.06)"}}>
+      {/* En-tête compact */}
+      <div style={{padding:"calc(env(safe-area-inset-top) + 14px) 20px 0"}}>
         <div style={{display:"flex",alignItems:"center",gap:10}}>
-          {reglages.theme==="chats" ? <TeteChat taille={30}/> : <span style={{fontSize:22}}>{"⛽"}</span>}
-          <div style={{flex:1}}>
-            <h1 style={{fontSize:20,fontWeight:700,letterSpacing:-0.5,margin:0}}>{APP_NAME}</h1>
-            <div style={{fontSize:12,color:"var(--t2)"}}>Prix de l'essence au Québec</div>
-            <button onClick={charger} disabled={refreshing} aria-label="Actualiser les prix" style={{background:"none",border:"none",padding:0,fontFamily:"inherit",fontSize:11,color:"var(--t3)",cursor:"pointer",display:"flex",alignItems:"center",gap:4,textAlign:"left"}}>
-              <span>Source : Régie essence Québec{maj&&!maj.stale ? " · "+maj.rel : ""}</span>
+          {reglages.theme==="chats" && <TeteChat taille={30}/>}
+          <div style={{flex:1,minWidth:0}}>
+            <h1 style={{fontSize:21,fontWeight:800,letterSpacing:-0.5,margin:0}}>{APP_NAME}</h1>
+            <button onClick={charger} disabled={refreshing} aria-label="Actualiser les prix" style={{background:"none",border:"none",padding:"2px 0",fontFamily:"inherit",fontSize:12,color:maj?.stale?"var(--warn-t)":"var(--t3)",cursor:"pointer",display:"flex",alignItems:"center",gap:4,textAlign:"left"}}>
+              <span>{maj ? (maj.stale ? "Prix du "+maj.local+" : peut-être plus à jour" : "Prix de la Régie · "+maj.rel) : "Prix de la Régie"}</span>
               <span className={refreshing?"pulse":""} aria-hidden="true">{"⟳"}</span>
             </button>
           </div>
-          <button className="tab" onClick={modeGps?disableGps:requestGps} aria-label={modeGps?"Arrêter la recherche autour de moi":"Chercher les stations autour de moi"} style={{padding:"8px 12px",borderRadius:12,fontSize:12,fontWeight:600,background:modeGps?"var(--accent)":"rgba(var(--ov),0.08)",color:modeGps?ON_COLOR:"var(--t3)",border:modeGps?"none":"1px solid rgba(var(--ov),0.1)",display:"flex",alignItems:"center",gap:6,flexShrink:0}}>
-            {gpsLoading?<span className="pulse">{"⟳"}</span>:<span>{modeGps?"📍":"🔍"}</span>}
-            {modeGps?"Autour de moi ✕":"Me localiser"}
+          <button className="tab" onClick={()=>setVue("reglages")} aria-label="Réglages" aria-current={vue==="reglages"?"page":undefined}
+            style={{width:44,height:44,borderRadius:12,background:vue==="reglages"?"var(--accent)":"var(--surface)",color:vue==="reglages"?ON_COLOR:"var(--t2)",border:"1px solid rgba(var(--ov),0.12)",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>
+            <Ico nom="reglages" />
           </button>
         </div>
         {loadErr && (
@@ -1570,36 +1567,40 @@ export default function App() {
             {loadErr} Affichage des derniers prix enregistrés.
           </div>
         )}
-        {maj?.stale && (
-          <div role="status" style={{marginTop:10,padding:"8px 12px",background:"rgba(245,158,11,0.1)",border:"1px solid rgba(245,158,11,0.35)",borderRadius:10,fontSize:12,color:"var(--warn-t)"}}>
-            Prix du {maj.local} : ils ont peut-être changé depuis.
-          </div>
-        )}
         {gpsErr && <GpsAide err={gpsErr} onRetry={requestGps} onClose={()=>setGpsErr(null)} />}
-        {modeGps&&gps && (vue==="liste"||vue==="carte") && (
-          <div style={{marginTop:10}}>
-          <div id="rayon-titre" style={{fontSize:12,color:"var(--t3)",marginBottom:5}}>Stations à moins de… de toi (distance en voiture)</div>
-          <div role="group" aria-labelledby="rayon-titre" style={{display:"flex",alignItems:"center",gap:6}}>
-            {RAYONS.map(r=>(
-              <button key={r} className="tab" aria-pressed={rayon===r} onClick={()=>setRayon(r)} style={{flex:1,padding:"5px 0",borderRadius:8,fontSize:12,fontWeight:600,background:rayon===r?"var(--accent)":"rgba(var(--ov),0.06)",color:rayon===r?ON_COLOR:"var(--t2)",border:rayon===r?"none":"1px solid rgba(var(--ov),0.08)"}}>{r}{NBSP}km</button>
-            ))}
-          </div>
-          </div>
-        )}
       </div>
 
+      {/* Où chercher : ma position ou une région, et le rayon */}
+      {(vue==="liste"||vue==="carte") && (
+        <div style={{padding:"12px 20px 0",display:"flex",gap:8}}>
+          <label style={{flex:1,minWidth:0,position:"relative",display:"block"}}>
+            <span style={{position:"absolute",width:1,height:1,overflow:"hidden",clip:"rect(0 0 0 0)"}}>Où chercher</span>
+            <span aria-hidden="true" style={{position:"absolute",left:13,top:"50%",transform:"translateY(-50%)",color:"var(--accent)",display:"flex",pointerEvents:"none"}}>{gpsLoading ? <span className="pulse">⟳</span> : <Ico nom="pin" taille={18} epais={2.2} />}</span>
+            <select ref={lieuRef} value={modeGps&&gps ? "__gps" : region} onChange={e=>{ const v=e.target.value; if (v==="__gps") requestGps(); else { disableGps(); setRegion(v); } }}
+              style={{...{background:"var(--surface)",border:"1px solid rgba(var(--ov),0.12)",borderRadius:14,color:"var(--t1)",fontSize:16,fontFamily:"inherit",outline:"none"},width:"100%",height:48,padding:"0 32px 0 38px",fontWeight:600,textOverflow:"ellipsis"}}>
+              <option value="__gps" style={{background:"var(--surface)"}}>{modeGps&&gps ? "Près de moi"+(villeProche?" · "+villeProche:"") : "Près de moi (me localiser)"}</option>
+              {REGIONS.map(r=><option key={r} value={r} style={{background:"var(--surface)"}}>{r==="Toutes"?"Tout le Québec":r}</option>)}
+            </select>
+            <span aria-hidden="true" style={{position:"absolute",right:12,top:"50%",transform:"translateY(-50%)",color:"var(--t3)",display:"flex",pointerEvents:"none"}}><Ico nom="bas" taille={16} epais={2.4} /></span>
+          </label>
+          {modeGps&&gps && (
+            <label style={{position:"relative",display:"block",flexShrink:0}}>
+              <span style={{position:"absolute",width:1,height:1,overflow:"hidden",clip:"rect(0 0 0 0)"}}>Distance en voiture autour de moi</span>
+              <select value={rayon} onChange={e=>setRayon(+e.target.value)} style={{...{background:"var(--surface)",border:"1px solid rgba(var(--ov),0.12)",borderRadius:14,color:"var(--t1)",fontSize:16,fontFamily:"inherit",outline:"none"},height:48,padding:"0 30px 0 14px",fontWeight:600}}>
+                {RAYONS.map(r=><option key={r} value={r} style={{background:"var(--surface)"}}>{r}{NBSP}km</option>)}
+              </select>
+              <span aria-hidden="true" style={{position:"absolute",right:10,top:"50%",transform:"translateY(-50%)",color:"var(--t3)",display:"flex",pointerEvents:"none"}}><Ico nom="bas" taille={16} epais={2.4} /></span>
+            </label>
+          )}
+        </div>
+      )}
 
-      {/* Tabs carburant */}
-      {vue!=="reglages" && <div style={{padding:"14px 20px 0",display:"flex",gap:8}}>
+      {/* Carburant : un seul choix pour toute l'app */}
+      {vue!=="reglages" && <div role="radiogroup" aria-label="Carburant" style={{padding:"10px 20px 0",display:"grid",gridTemplateColumns:"repeat(3, minmax(0, 1fr))",gap:6}}>
         {CARBURANTS.map(c=>{
-          const carbVue = vue==="trajet" ? carbTrajet : carb;
-          const isActive = carbVue===c.key;
-          const cMin  = (vue==="trajet" ? (resultat ? rangeTrajet : null) : priceRange)?.[c.key]?.min;
+          const actif = carb===c.key;
           return (
-            <button key={c.key} className="tab" aria-pressed={isActive} onClick={()=>(vue==="trajet"?setCarbTrajet:setCarb)(c.key)} style={{flex:1,padding:"8px 0 7px",borderRadius:12,fontSize:13,fontWeight:700,background:isActive?"var(--accent)":"rgba(var(--ov),0.04)",color:isActive?ON_COLOR:"var(--t3)",border:isActive?"1px solid var(--accent)":"1px solid rgba(var(--ov),0.08)",display:"flex",flexDirection:"column",alignItems:"center",gap:2}}>
-              <span>{isActive?"✓ ":""}{c.label}</span>
-              {cMin && <span style={{fontSize:11,fontWeight:isActive?600:400,color:isActive?ON_COLOR:"var(--t3)",opacity:isActive?0.9:1,fontFamily:POLICE_MONO}}>dès {dec(cMin)}{NBSP}¢</span>}
-            </button>
+            <button key={c.key} role="radio" aria-checked={actif} className="tab" onClick={()=>setCarb(c.key)} style={{height:40,borderRadius:12,fontSize:14,fontWeight:actif?700:600,background:actif?"var(--accent)":"var(--surface)",color:actif?ON_COLOR:"var(--t2)",border:actif?"1px solid var(--accent)":"1px solid rgba(var(--ov),0.12)"}}>{c.label}</button>
           );
         })}
       </div>}
@@ -1609,7 +1610,12 @@ export default function App() {
 
       {/* VUE CARTE */}
       {vue==="carte" && (
-        <div style={{padding:"14px 20px 0"}}>
+        <div style={{padding:"12px 20px 0"}}>
+          <div style={{display:"flex",justifyContent:"flex-end",marginBottom:8}}>
+            <button className="tab" onClick={()=>setVue("liste")} style={{height:40,padding:"0 14px",borderRadius:10,background:"var(--surface)",border:"1px solid rgba(var(--ov),0.12)",color:"var(--t1)",fontSize:13,fontWeight:600,display:"flex",alignItems:"center",gap:6}}>
+              <Ico nom="liste" taille={16} /> Liste
+            </button>
+          </div>
           {!leafletReady ? (
             <div style={{height:"50vh",display:"flex",alignItems:"center",justifyContent:"center",color:"var(--t3)",fontSize:14}}>
               <span className="pulse" style={{marginRight:8}}>{"⟳"}</span> Chargement de la carte…
@@ -1633,7 +1639,7 @@ export default function App() {
       {/* VUE TRAJET */}
       {vue==="trajet" && (
         <TrajetVue villes={villes} trajet={trajet} setTrajet={setTrajet} resultat={resultat} calcul={calcul} onCalculer={calculerTrajet}
-          cands={candsTrajet} range={rangeTrajet[carbTrajet]} carb={carbTrajet} cInfo={CARBURANTS.find(c=>c.key===carbTrajet)} reglages={reglages} majReglage={majReglage}
+          cands={candsTrajet} range={rangeTrajet[carb]} carb={carb} cInfo={cInfo} reglages={reglages} majReglage={majReglage}
           favs={favs} toggleFav={toggleFav} onSelect={setSelected} navApp={navApp}
           carteFocus={carteFocus} setCarteFocus={setCarteFocus} onPosition={positionTrajet} compte={compte} />
       )}
@@ -1666,62 +1672,68 @@ export default function App() {
             </div>
           ) : favStations.map((s,i)=>(
             <StationCard key={s.id} s={s} carb={carb} range={rangeQuebec[carb]} best={favStations.length>1&&s.id===favStations.find(f=>f[carb]!=null&&compte(f))?.id} bestLabel="Le moins cher de tes favoris"
-              showDist={!!gps} showRegion fav onToggleFav={toggleFav}
-              onSelect={setSelected} onCarte={voirSurCarte} navApp={navApp} />
+              showDist={!!gps} fav onSelect={setSelected} />
           ))}
         </div>
       )}
 
-      {/* VUE LISTE */}
+      {/* VUE LISTE (Près de moi) */}
       {vue==="liste" && (
         <div style={{padding:"14px 20px"}} ref={topRef}>
-          {bienvenue && !modeGps && (
-            <div style={{marginBottom:14,padding:"14px 16px",borderRadius:"var(--rayon-carte,16px)",background:"rgba(var(--ov),0.05)",border:"1px solid var(--accent)"}}>
-              <div style={{fontSize:15,fontWeight:700,marginBottom:4}}>Les prix près de chez toi 📍</div>
-              <div style={{fontSize:13,color:"var(--t2)",lineHeight:1.5,marginBottom:12}}>Pour voir les prix près de chez toi, localise-toi ou choisis ta région.</div>
-              <div style={{display:"flex",gap:8}}>
-                <button className="tab" onClick={requestGps} style={{flex:1,padding:"10px",borderRadius:12,background:"var(--accent)",color:ON_COLOR,fontSize:13,fontWeight:700}}>📍 Me localiser</button>
-                <button className="tab" onClick={()=>{ regionRef.current?.focus(); regionRef.current?.scrollIntoView({block:"center",behavior:"smooth"}); }} style={{flex:1,padding:"10px",borderRadius:12,background:"rgba(var(--ov),0.08)",color:"var(--t1)",fontSize:13,fontWeight:600,border:"1px solid rgba(var(--ov),0.12)"}}>Choisir ma région</button>
-              </div>
-              <button onClick={()=>setBienvenue(false)} style={{marginTop:8,background:"none",border:"none",color:"var(--t3)",fontSize:12,cursor:"pointer",fontFamily:"inherit",padding:0,textDecoration:"underline"}}>Plus tard</button>
+          {!modeGps && region==="Toutes" && (
+            <div style={{marginBottom:14,padding:"12px 14px",borderRadius:"var(--rayon-carte,16px)",background:"var(--surface)",border:"1px solid var(--accent)",display:"flex",alignItems:"center",gap:12}}>
+              <div style={{flex:1,fontSize:13,color:"var(--t2)",lineHeight:1.4}}>Pour voir les prix près de toi, localise-toi ou choisis une région ci-dessus.</div>
+              <button className="tab" onClick={requestGps} style={{padding:"10px 14px",borderRadius:12,background:"var(--accent)",color:ON_COLOR,fontSize:13,fontWeight:700,display:"flex",alignItems:"center",gap:6,flexShrink:0}}><Ico nom="pin" taille={16} /> Me localiser</button>
             </div>
           )}
-          {filtered.length>0 && (
-            <div style={{display:"flex",gap:8,marginBottom:14}}>
-              {[{label:"Le plus bas",val:fmt(minP),color:"var(--low)"},{label:"Moyenne",val:avgP!=null?fmt(avgP):null,color:"var(--mid)"},{label:"Le plus haut",val:fmt(maxP),color:"var(--high)"}].map(item=>(
-                <div key={item.label} style={{flex:1,background:"rgba(var(--ov),0.04)",borderRadius:12,padding:"8px 10px",textAlign:"center",border:"1px solid rgba(var(--ov),0.06)"}}>
-                  <div style={{fontSize:11,color:"var(--t3)",marginBottom:2}}>{item.label}</div>
-                  <div style={{fontFamily:POLICE_MONO,fontSize:16,fontWeight:500,color:item.color}}>{item.val??"—"}</div>
+
+          {meilleur && !q.trim() && (()=>{ const b = meilleur.station, pr = meilleur.proche; return (
+            <div style={{marginBottom:16,padding:16,borderRadius:"var(--rayon-carte,18px)",background:"var(--surface)",border:"2px solid var(--accent)",boxShadow:"0 4px 14px rgba(0,0,0,0.06)"}}>
+              <div style={{fontSize:12,fontWeight:700,color:"var(--accent)",textTransform:"uppercase",letterSpacing:0.6,display:"flex",alignItems:"center",gap:6}}>{estChats() && <Patte taille={13}/>}Le meilleur choix près de toi</div>
+              <button onClick={()=>setSelected(b)} aria-label={"Détails "+(b.banniere||"station")+", "+fmt(b[carb])}
+                style={{display:"flex",alignItems:"flex-end",gap:10,width:"100%",marginTop:8,padding:0,background:"none",border:"none",textAlign:"left",color:"var(--t1)",fontFamily:"inherit",cursor:"pointer"}}>
+                <div style={{flex:1,minWidth:0}}>
+                  <div style={{fontSize:18,fontWeight:700}}>{b.banniere}</div>
+                  <div style={{fontSize:13,color:"var(--t3)",marginTop:2}}>{b.adresse}</div>
+                  <div style={{fontSize:13,color:"var(--accent)",fontWeight:600,marginTop:2}}>≈{NBSP}{fmtDist(b.dist)}{b.pont?" (par le "+b.pont+")":""}</div>
                 </div>
-              ))}
+                <div style={{textAlign:"right",flexShrink:0}}>
+                  <div style={{fontFamily:POLICE_MONO,fontSize:32,fontWeight:700,letterSpacing:-1,color:"var(--low)",lineHeight:1}}>{fmt(b[carb])}</div>
+                  <div style={{fontSize:12,color:"var(--t3)",marginTop:4}}>{cInfo.label}, le litre</div>
+                </div>
+              </button>
+              <div style={{marginTop:12,padding:"10px 12px",borderRadius:12,background:"rgba(var(--ov),0.05)",fontSize:13,lineHeight:1.45,color:"var(--t2)"}}>
+                {meilleur.estLaPlusProche ? <>C'est aussi la station la plus proche. Aucun détour à faire.</>
+                 : meilleur.economie>=0.25 ? <>Ça vaut le détour : <b style={{color:"var(--low)"}}>≈{NBSP}{fmtArgent(meilleur.economie)} de moins</b> sur ton plein de {reglages.plein}{NBSP}L qu'à la plus proche ({pr.banniere}, {fmt(pr[carb])}), essence de l'aller-retour comprise.</>
+                 : <>Presque pareil que la plus proche ({pr.banniere}, {fmt(pr[carb])}, à {fmtDist(pr.dist)}) : choisis selon ton chemin.</>}
+              </div>
+              <div style={{display:"flex",gap:8,marginTop:12}}>
+                <a href={navUrl(b,navApp)} target="_blank" rel="noreferrer" style={{flex:1,height:46,borderRadius:12,background:"var(--accent)",color:ON_COLOR,fontSize:15,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center",gap:8,textDecoration:"none"}}><Ico nom="go" taille={18} /> Y aller</a>
+                <button className="tab" onClick={()=>toggleFav(b.id)} aria-pressed={favs.has(b.id)} aria-label={favs.has(b.id)?"Retirer des favoris":"Ajouter aux favoris"}
+                  style={{width:46,height:46,borderRadius:12,background:"var(--surface)",border:"1px solid rgba(var(--ov),0.12)",color:favs.has(b.id)?"var(--high)":"var(--t3)",fontSize:20}}>{favs.has(b.id)?"♥":"♡"}</button>
+              </div>
+            </div>
+          ); })()}
+
+          <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:8}}>
+            <div role="group" aria-label="Trier" style={{flex:1,display:"flex",padding:3,borderRadius:10,background:"rgba(var(--ov),0.08)"}}>
+              <button aria-pressed={tri!=="distance"} onClick={()=>setTri("prix_asc")} style={{flex:1,height:34,border:"none",borderRadius:8,fontSize:13,fontFamily:"inherit",cursor:"pointer",background:tri!=="distance"?"var(--surface)":"transparent",color:tri!=="distance"?"var(--t1)":"var(--t3)",fontWeight:tri!=="distance"?700:600,boxShadow:tri!=="distance"?"0 1px 2px rgba(0,0,0,0.12)":"none"}}>Moins cher</button>
+              <button aria-pressed={tri==="distance"} onClick={()=>{ if (!gps) requestGps(); setTri("distance"); }} style={{flex:1,height:34,border:"none",borderRadius:8,fontSize:13,fontFamily:"inherit",cursor:"pointer",background:tri==="distance"?"var(--surface)":"transparent",color:tri==="distance"?"var(--t1)":"var(--t3)",fontWeight:tri==="distance"?700:600,boxShadow:tri==="distance"?"0 1px 2px rgba(0,0,0,0.12)":"none"}}>Plus proche</button>
+            </div>
+            <button className="tab" onClick={()=>setRecherche(r=>!r)} aria-expanded={recherche||!!q} aria-label="Chercher une station" style={{...{height:40,padding:"0 12px",borderRadius:10,background:"var(--surface)",border:"1px solid rgba(var(--ov),0.12)",color:"var(--t1)",fontSize:13,fontWeight:600,display:"flex",alignItems:"center",gap:6,flexShrink:0},width:40,padding:0,justifyContent:"center"}}><Ico nom="loupe" taille={17} /></button>
+            <button className="tab" onClick={()=>setVue("carte")} style={{height:40,padding:"0 12px",borderRadius:10,background:"var(--surface)",border:"1px solid rgba(var(--ov),0.12)",color:"var(--t1)",fontSize:13,fontWeight:600,display:"flex",alignItems:"center",gap:6,flexShrink:0}}><Ico nom="carte" taille={16} /> Carte</button>
+          </div>
+          {(recherche || q) && (
+            <div style={{position:"relative",marginBottom:8}}>
+              {q && <button onClick={()=>setQ("")} aria-label="Effacer la recherche" style={{position:"absolute",right:8,top:"50%",transform:"translateY(-50%)",width:28,height:28,borderRadius:"50%",border:"none",background:"rgba(var(--ov),0.12)",color:"var(--t2)",fontSize:14,cursor:"pointer",zIndex:1}}>✕</button>}
+              <input autoFocus={recherche && !q} value={q} type="search" enterKeyHint="search" autoCorrect="off" spellCheck={false} aria-label="Rechercher une station" onChange={e=>setQ(e.target.value)} placeholder="Shell, rue, ville, code postal…"
+                style={{...{background:"var(--surface)",border:"1px solid rgba(var(--ov),0.12)",borderRadius:14,color:"var(--t1)",fontSize:16,fontFamily:"inherit",outline:"none"},width:"100%",borderRadius:12,padding:"10px 38px 10px 12px"}} />
             </div>
           )}
-          <div style={{position:"relative",marginBottom:10}}>
-            <span style={{position:"absolute",left:12,top:"50%",transform:"translateY(-50%)",fontSize:14,color:"var(--t3)"}}>{"🔍"}</span>
-            {q && <button onClick={()=>setQ("")} aria-label="Effacer la recherche" style={{position:"absolute",right:8,top:"50%",transform:"translateY(-50%)",width:28,height:28,borderRadius:"50%",border:"none",background:"rgba(var(--ov),0.12)",color:"var(--t2)",fontSize:14,cursor:"pointer",zIndex:1}}>✕</button>}
-            <input value={q} type="search" enterKeyHint="search" autoCorrect="off" spellCheck={false} aria-label="Rechercher une station" onChange={e=>setQ(e.target.value)} placeholder="Chercher : Shell, rue, ville, code postal…" style={{width:"100%",background:"rgba(var(--ov),0.06)",border:"1px solid rgba(var(--ov),0.1)",borderRadius:12,padding:"10px 38px 10px 36px",color:"var(--t1)",fontSize:16,fontFamily:"inherit",outline:"none"}} />
-          </div>
-          <div style={{display:"flex",gap:8,marginBottom:12}}>
-            {!modeGps && (
-              <label style={{flex:1,display:"flex",flexDirection:"column",gap:4,minWidth:0}}>
-                <span style={{fontSize:11,color:"var(--t3)",fontWeight:600}}>Région</span>
-                <select ref={regionRef} value={region} onChange={e=>setRegion(e.target.value)} style={{width:"100%",background:"rgba(var(--ov),0.06)",border:"1px solid rgba(var(--ov),0.1)",borderRadius:10,padding:"9px 10px",color:"var(--t1)",fontSize:16,fontFamily:"inherit",outline:"none",textOverflow:"ellipsis"}}>
-                  {REGIONS.map(r=><option key={r} value={r} style={{background:"var(--surface)"}}>{r==="Toutes"?"Tout le Québec":r}</option>)}
-                </select>
-              </label>
-            )}
-            <label style={{flex:1,display:"flex",flexDirection:"column",gap:4,minWidth:0}}>
-              <span style={{fontSize:11,color:"var(--t3)",fontWeight:600}}>Trier par</span>
-              <select value={tri} onChange={e=>setTri(e.target.value)} style={{width:"100%",background:"rgba(var(--ov),0.06)",border:"1px solid rgba(var(--ov),0.1)",borderRadius:10,padding:"9px 10px",color:"var(--t1)",fontSize:16,fontFamily:"inherit",outline:"none",textOverflow:"ellipsis"}}>
-                {Object.entries(TRIS).filter(([k])=>(gps || k!=="distance") && (!modeGps || k!=="region")).map(([k,l])=>(
-                  <option key={k} value={k} style={{background:"var(--surface)"}}>{l}</option>
-                ))}
-              </select>
-            </label>
-          </div>
-          <div style={{fontSize:11,color:"var(--t3)",marginBottom:10,display:"flex",justifyContent:"space-between"}}>
-            <span>{filtered.length.toLocaleString("fr-CA")} station{filtered.length>1?"s":""}{modeGps?" dans "+rayon+" km":""}</span>
-            {sansCe>0 && <span>{sansCe} sans {cInfo.label.toLowerCase()}</span>}
+          <div style={{fontSize:12,color:"var(--t3)",marginBottom:8}}>
+            {filtered.length.toLocaleString("fr-CA")} station{filtered.length>1?"s":""}{modeGps?" dans "+rayon+NBSP+"km":""}
+            {avgP!=null && (priceRange[carb]?.n??0)>=MIN_COMPARAISON && <> · moyenne {fmt(avgP)}</>}
+            {sansCe>0 && <> · {sansCe} sans {cInfo.label.toLowerCase()}</>}
           </div>
           {filtered.length>0 && (priceRange[carb]?.n??0)<MIN_COMPARAISON && (
             <div style={{fontSize:12,color:"var(--t3)",marginBottom:10,padding:"8px 12px",borderRadius:10,background:"rgba(var(--ov),0.04)"}}>
@@ -1730,27 +1742,26 @@ export default function App() {
           )}
           {filtered.length===0 && <div style={{textAlign:"center",padding:"40px 20px",color:"var(--t3)",fontSize:14}}>{modeGps?"Aucune station dans un rayon de "+rayon+" km":"Aucune station trouvée"}</div>}
           {paged.map(s=>(
-            <StationCard key={s.id} s={s} carb={carb} range={priceRange?.[carb]} best={s[carb]!=null&&compte(s)&&s[carb]===priceRange?.[carb]?.min} bestLabel={etiquetteZone}
-              showDist={!!gps} showRegion={!modeGps} fav={favs.has(s.id)} onToggleFav={toggleFav}
-              onSelect={setSelected} onCarte={voirSurCarte} navApp={navApp} />
+            <StationCard key={s.id} s={s} carb={carb} range={priceRange?.[carb]} best={!meilleur&&s[carb]!=null&&compte(s)&&s[carb]===priceRange?.[carb]?.min} bestLabel={etiquetteZone}
+              showDist={!!gps} fav={favs.has(s.id)} onSelect={setSelected} />
           ))}
-          {totPg>1 && (
-            <div style={{display:"flex",alignItems:"center",justifyContent:"center",gap:10,padding:"16px 0"}}>
-              <button className="tab" onClick={()=>{setPage(Math.max(1,pageOk-1));scroll();}} disabled={pageOk===1} style={{padding:"10px 16px",borderRadius:10,background:pageOk===1?"rgba(var(--ov),0.03)":"rgba(var(--ov),0.1)",color:pageOk===1?"var(--t3)":"var(--t1)",opacity:pageOk===1?0.5:1,fontSize:13}}>{"←"} Précédente</button>
-              <span style={{fontSize:12,color:"var(--t3)"}}>Page {pageOk} sur {totPg}</span>
-              <button className="tab" onClick={()=>{setPage(Math.min(totPg,pageOk+1));scroll();}} disabled={pageOk===totPg} style={{padding:"10px 16px",borderRadius:10,background:pageOk===totPg?"rgba(var(--ov),0.03)":"rgba(var(--ov),0.1)",color:pageOk===totPg?"var(--t3)":"var(--t1)",opacity:pageOk===totPg?0.5:1,fontSize:13}}>Suivante {"→"}</button>
-            </div>
+          {filtered.length>paged.length && (
+            <button className="tab" onClick={()=>setPage(p=>p+1)} style={{width:"100%",marginTop:6,padding:"12px",borderRadius:12,background:"var(--surface)",border:"1px solid rgba(var(--ov),0.12)",color:"var(--t1)",fontSize:14,fontWeight:600}}>
+              Afficher plus ({(filtered.length-paged.length).toLocaleString("fr-CA")} autres)
+            </button>
           )}
-          <div style={{padding:"4px 0 36px",fontSize:11,color:"var(--t3)",textAlign:"center",lineHeight:1.6}}>
+          <div style={{padding:"20px 0 36px",fontSize:11,color:"var(--t3)",textAlign:"center",lineHeight:1.6}}>
             {config.don && <><a href={config.don} target="_blank" rel="noreferrer" style={{color:"var(--t2)"}}>☕ Soutenir {APP_NAME}</a><br/></>}
             Source des prix : {SOURCE_NOM} (regieessencequebec.ca).<br/>{APP_NAME} est une application indépendante, non affiliée à la Régie.
           </div>
         </div>
       )}
 
-      {accueil && <Accueil reglages={reglages} maj={majReglage} onFin={()=>setAccueil(false)} />}
+      {accueil && <Accueil reglages={reglages} maj={majReglage}
+        onLocaliser={()=>{ setAccueil(false); setVue("liste"); requestGps(); }}
+        onChoisirLieu={()=>{ setAccueil(false); setVue("liste"); setTimeout(()=>{ lieuRef.current?.focus(); lieuRef.current?.showPicker?.(); }, 50); }} />}
 
-      {selected && <StationSheet station={vue==="trajet" ? selected : (stationsWithDist.find(x=>x.id===selected.id) ?? selected)} carb={vue==="trajet"?carbTrajet:carb} gps={vue==="trajet"?null:gps} onLocaliser={positionTrajet}
+      {selected && <StationSheet station={vue==="trajet" ? selected : (stationsWithDist.find(x=>x.id===selected.id) ?? selected)} carb={carb} gps={vue==="trajet"?null:gps} onLocaliser={positionTrajet}
         priceRange={vue==="trajet"?rangeTrajet:favs.has(selected.id)&&vue==="favoris"?rangeQuebec:priceRange} onClose={()=>setSelected(null)}
         onVoirCarte={s=>{ if (vue==="trajet") setCarteFocus(s); else voirSurCarte(s); }}
         fav={favs.has(selected.id)} onToggleFav={toggleFav} navApp={navApp} onNavApp={setNavApp} plein={reglages.plein} conso={reglages.conso}
@@ -1758,22 +1769,23 @@ export default function App() {
 
       </div>{/* fin wrapper paddingBottom */}
 
-      {/* Barre de navigation fixe en bas */}
-      <div id="barre-nav" style={{position:"fixed",bottom:0,left:"50%",transform:"translateX(-50%)",width:"100%",maxWidth:480,zIndex:1200,background:"var(--nav-bg)",borderTop:"1px solid rgba(var(--ov),0.08)",backdropFilter:"blur(12px)",padding:"8px 6px calc(12px + env(safe-area-inset-bottom))",display:"flex",gap:4}}>
+      {/* Barre de navigation fixe en bas : 3 onglets (Réglages est dans l'en-tête, Carte dans « Près de moi ») */}
+      <nav id="barre-nav" aria-label="Navigation" style={{position:"fixed",bottom:0,left:"50%",transform:"translateX(-50%)",width:"100%",maxWidth:480,zIndex:1200,background:"var(--nav-bg)",borderTop:"1px solid rgba(var(--ov),0.08)",backdropFilter:"blur(12px)",padding:"6px 8px calc(10px + env(safe-area-inset-bottom))",display:"grid",gridTemplateColumns:"repeat(3, minmax(0, 1fr))",gap:4}}>
         {[
-          ...VUES.map(x=>({v:x.key, icon:x.icon, label:x.label, badge:x.key==="favoris"&&favStations.length ? favStations.length : null})),
-          {v:"reglages", icon:"⚙", label:"Réglages"},
-        ].map(({v,icon,label,badge})=>(
-          <button key={v} className="tab" aria-current={vue===v?"page":undefined} aria-label={badge ? label+" ("+badge+")" : undefined} onClick={()=>setVue(v)} style={{flex:1,minWidth:0,display:"flex",flexDirection:"column",alignItems:"center",gap:4,padding:"8px 2px",borderRadius:12,background:vue===v?"rgba(var(--ov),0.1)":"transparent",color:vue===v?"var(--accent)":"var(--t3)"}}>
-            <span style={{position:"relative",fontSize:20,lineHeight:1}}>
-              <span style={{filter:vue===v?"none":"opacity(0.5)"}}>{reglages.theme==="chats"&&v==="liste" ? <Patte taille={20} style={{verticalAlign:"-3px"}}/> : icon}</span>
-              {badge && <span aria-hidden="true" style={{position:"absolute",top:-6,right:-12,minWidth:16,height:16,padding:"0 4px",borderRadius:8,background:"var(--high)",color:"#fff",fontSize:10,fontWeight:700,lineHeight:"16px",textAlign:"center"}}>{badge}</span>}
+          {v:"liste", ico:"pin", label:"Près de moi", actif: vue==="liste"||vue==="carte"},
+          {v:"trajet", ico:"route", label:"Trajet", actif: vue==="trajet"},
+          {v:"favoris", ico:"coeur", label:"Favoris", actif: vue==="favoris", badge: favStations.length||null},
+        ].map(({v,ico,label,actif,badge})=>(
+          <button key={v} className="tab" aria-current={actif?"page":undefined} aria-label={badge ? label+" ("+badge+")" : undefined} onClick={()=>setVue(v)}
+            style={{display:"flex",flexDirection:"column",alignItems:"center",gap:3,padding:"7px 2px",borderRadius:12,background:"transparent",color:actif?"var(--accent)":"var(--t3)"}}>
+            <span style={{position:"relative",display:"flex"}}>
+              {reglages.theme==="chats"&&v==="liste" ? <Patte taille={22}/> : <Ico nom={ico} taille={22} epais={actif?2.3:2} />}
+              {badge && <span aria-hidden="true" style={{position:"absolute",top:-5,right:-12,minWidth:16,height:16,padding:"0 4px",borderRadius:8,background:"var(--high)",color:"#fff",fontSize:10,fontWeight:700,lineHeight:"16px",textAlign:"center"}}>{badge}</span>}
             </span>
-            <span style={{fontSize:11,fontWeight:vue===v?700:400,letterSpacing:0.2,whiteSpace:"nowrap"}}>{label}</span>
-            <div style={{width:20,height:3,borderRadius:2,background:vue===v?"var(--accent)":"transparent",marginTop:1}} />
+            <span style={{fontSize:12,fontWeight:actif?700:500,whiteSpace:"nowrap"}}>{label}</span>
           </button>
         ))}
-      </div>
+      </nav>
     </div>
   );
 }

@@ -195,6 +195,26 @@ export function meilleurChoix(cands, carb, plein, conso) {
   return best;
 }
 
+// « Près de moi » : coût d'un plein en comptant l'essence de l'aller-retour (s.dist = distance en voiture, km) → en $
+export function coutPleinAllerRetour(s, carb, plein, conso) {
+  const p = s[carb]; if (p==null || s.dist==null) return null;
+  return p/100 * (plein + 2*s.dist*conso/100);
+}
+// Meilleur choix autour de moi, comparé à la station la plus proche (qui a ce carburant).
+// economie = ce que le meilleur choix fait gagner par rapport à la plus proche, aller-retour compris (≥ 0).
+export function meilleurPresDeMoi(stations, carb, plein, conso) {
+  let best = null, bestC = Infinity, proche = null;
+  for (const s of stations) {
+    const c = coutPleinAllerRetour(s, carb, plein, conso);
+    if (c==null) continue;
+    if (c<bestC || (c===bestC && s.dist<best.dist)) { bestC=c; best=s; }
+    if (!proche || s.dist<proche.dist) proche = s;
+  }
+  if (!best) return null;
+  const economie = coutPleinAllerRetour(proche, carb, plein, conso) - bestC;
+  return { station: best, proche, economie: Math.max(0, economie), estLaPlusProche: best.id===proche.id };
+}
+
 // Longueur d'un tracé (km) et point situé à `km` du départ le long du tracé
 export function longueurTrace(pts) {
   let t = 0; for (let i=1;i<(pts?.length||0);i++) t += haversine(pts[i-1][0],pts[i-1][1],pts[i][0],pts[i][1]);

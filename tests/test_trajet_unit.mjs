@@ -79,4 +79,19 @@ let urlVue=''; await T.itineraireOSRM({lat:45.12345,lng:-73.98765},{lat:46.5,lng
 v(urlVue.includes('-73.99,45.12;') , 'coordonnées envoyées arrondies : '+urlVue.replace(T.OSRM_URL,'…/').split('?')[0]);
 const est = T.itineraireEstime({lat:45.5,lng:-73.6},{lat:45.53,lng:-73.5},{lat:45.522,lng:-73.54});
 v(est.source==='estimation' && est.pts.length===3, 'repli en ligne droite par un pont');
+// « Près de moi » : meilleur choix, aller-retour compris (plein 50 L, 8,5 L/100 km)
+const pres = [
+  {id:'proche', regulier:162.9, dist:1.6},
+  {id:'loin',   regulier:158.9, dist:4.8},
+  {id:'tresloin', regulier:157.9, dist:40},
+  {id:'sans',   regulier:null,  dist:0.5},
+];
+const m = T.meilleurPresDeMoi(pres, 'regulier', 50, 8.5);
+v(m.station.id==='loin', 'meilleur choix = moins cher, détour compris (pas la plus proche, pas la trop loin)');
+v(m.proche.id==='proche', 'la plus proche ignore les stations sans ce carburant');
+v(Math.abs(m.economie-1.146)<0.005, 'économie vs la plus proche ≈ 1,15 $ ('+m.economie.toFixed(3)+')');
+const m2 = T.meilleurPresDeMoi([{id:'a',regulier:160,dist:1},{id:'b',regulier:161,dist:3}], 'regulier', 50, 8.5);
+v(m2.estLaPlusProche && m2.economie===0, 'la plus proche est aussi la meilleure → économie 0');
+v(T.meilleurPresDeMoi([{id:'x',regulier:150,dist:null}], 'regulier', 50, 8.5)===null, 'sans distance → aucun choix');
+
 console.log(`\nRésultat : ${ok} réussis, ${ko} échoués`); process.exit(ko?1:0);
